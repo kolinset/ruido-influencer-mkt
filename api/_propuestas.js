@@ -71,6 +71,31 @@ async function aplicar(q, p, hoy) {
     return { mensaje: `Estado: ${d.estado}` }
   }
 
+  if (p.tipo === 'quitar_influencers') {
+    let n = 0
+    for (const i of d.influencers || []) {
+      const ci = (await q(`SELECT id, estado, estado_pago, video_link_tt, video_link_ig FROM campaign_influencers WHERE campaign_id = $1 AND influencer_id = $2`, [camp.id, i.influencer_id])).rows[0]
+      if (!ci) continue
+      if (ci.estado === 'Publicado' || ci.video_link_tt || ci.video_link_ig || ci.estado_pago === 'Pagado') throw new Error(`${i.nombre} ya publicó o está pagado: no se quita`)
+      await q(`DELETE FROM campaign_influencers WHERE id = $1`, [ci.id])
+      n++
+    }
+    return { mensaje: `${n} influencer(s) quitados` }
+  }
+
+  if (p.tipo === 'editar_campana') {
+    const c = d.cambios || {}
+    const cols = { nombre: 'nombre', budget: 'budget', brief: 'brief', artista: 'artista', cancion: 'cancion', plataforma: 'plataforma', fecha_inicio: 'fecha_inicio', fecha_termino: 'fecha_termino', solicitado_por: 'solicitado_por' }
+    const sets = [], vals = [camp.id]
+    for (const [k, col] of Object.entries(cols)) if (k in c) { vals.push(c[k]); sets.push(`${col} = $${vals.length}`); if (k === 'budget') sets.push(`budget_total = $${vals.length}`) }
+    if (c.nombre) {
+      const dup = await q(`SELECT id FROM campaigns WHERE lower(nombre) = lower($1) AND id <> $2`, [c.nombre, camp.id])
+      if (dup.rows.length) throw new Error(`Ya existe otra campaña llamada ${c.nombre}`)
+    }
+    if (sets.length) await q(`UPDATE campaigns SET ${sets.join(', ')} WHERE id = $1`, vals)
+    return { mensaje: 'Campaña actualizada' }
+  }
+
   throw new Error(`Tipo de propuesta desconocido: ${p.tipo}`)
 }
 

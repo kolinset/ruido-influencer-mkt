@@ -243,3 +243,30 @@ describe('brief y costo por view', () => {
     expect(v.influencers[0].views_promedio_por_video).toBe(450000)
   })
 })
+
+describe('quitar influencers y editar campaña', () => {
+  it('quita al aprobar, pero no a quien ya publicó', async () => {
+    const r = await ok('proponer_quitar_influencers', { campana_id: C_IMKT, influencer_ids: ['1', '2', '3'], motivo: 'El cliente descartó a Benja' })
+    expect(r.omitidos.publicados_o_pagados).toEqual(['Cami']) // Cami ya publicó
+    expect(r.omitidos.no_estan).toEqual(['3'])
+    expect((await llamar('proponer_quitar_influencers', { campana_id: C_IMKT, influencer_ids: ['2'], motivo: 'x' })).isError).toBe(true) // ya propuesto
+    await aprobar(r.propuesta_id)
+    const quedan = (await db.query(`SELECT influencer_id FROM campaign_influencers WHERE campaign_id = $1`, [C_IMKT])).rows.map(x => x.influencer_id)
+    expect(quedan).toEqual([1])
+  })
+  it('solo publicados: no hay nada que proponer', async () => {
+    expect((await llamar('proponer_quitar_influencers', { campana_id: C_IMKT, influencer_ids: ['1'], motivo: 'x' })).isError).toBe(true)
+  })
+  it('edita budget, brief y renombra al cambiar la canción', async () => {
+    await db.query(`UPDATE campaigns SET artista = 'Dúo Marea', cancion = 'Faros' WHERE id = $1`, [C_IMKT])
+    const r = await ok('proponer_editar_campana', { campana_id: C_IMKT, budget: 1000000, brief: 'Nostalgia y familia', cancion: 'Faros (Foco 2)', motivo: 'Nico 1/12' })
+    expect((await llamar('proponer_editar_campana', { campana_id: C_IMKT, budget: 900000, motivo: 'x' })).isError).toBe(true) // ya hay una pendiente
+    await aprobar(r.propuesta_id)
+    const c = (await db.query(`SELECT nombre, budget, budget_total, brief, cancion FROM campaigns WHERE id = $1`, [C_IMKT])).rows[0]
+    expect(c).toMatchObject({ nombre: '[Influencer MKT] "Dúo Marea" - "Faros (Foco 2)"', budget: 1000000, budget_total: 1000000, brief: 'Nostalgia y familia', cancion: 'Faros (Foco 2)' })
+  })
+  it('sin cambios o con fechas al revés, falla', async () => {
+    expect((await llamar('proponer_editar_campana', { campana_id: C_IMKT, budget: 2000000, motivo: 'x' })).isError).toBe(true)
+    expect((await llamar('proponer_editar_campana', { campana_id: C_IMKT, fecha_termino: '2026-10-01', motivo: 'x' })).isError).toBe(true)
+  })
+})

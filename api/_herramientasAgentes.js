@@ -94,6 +94,10 @@ export const HERRAMIENTAS = [
     inputSchema: S({ campana_id: { type: 'string' }, texto: { type: 'string', description: 'Texto o lista con los links.' }, motivo }, ['campana_id', 'texto', 'motivo']) },
   { name: 'proponer_cambiar_estado', description: 'PROPONE cambiar el estado de una campaña: Activa, Pausada o Cerrada (= finalizada). Usa avance_campanas para justificar que está lista.',
     inputSchema: S({ campana_id: { type: 'string' }, estado: { type: 'string', enum: ['Activa', 'Pausada', 'Cerrada'] }, motivo }, ['campana_id', 'estado', 'motivo']) },
+  { name: 'proponer_quitar_influencers', description: 'PROPONE sacar influencers de una campaña (por ejemplo cuando el cliente descarta a alguien o se mueven a otra campaña). Se quitan al aprobar. No deja quitar a quien ya publicó o ya está pagado.',
+    inputSchema: S({ campana_id: { type: 'string' }, influencer_ids: { type: 'array', minItems: 1, maxItems: 60, items: { type: 'string' } }, motivo }, ['campana_id', 'influencer_ids', 'motivo']) },
+  { name: 'proponer_editar_campana', description: 'PROPONE editar datos de una campaña: budget (neto), brief, artista, canción, plataforma, fechas o quién lo pidió. Si cambias artista o canción, el nombre se rehace con el formato [Tipo] "Artista" - "Canción". Se aplica al aprobar.',
+    inputSchema: S({ campana_id: { type: 'string' }, budget: { type: 'number', minimum: 1, description: 'Budget total neto (lo que cobra la agencia).' }, brief: { type: 'string', description: 'Reemplaza el brief completo.' }, artista: { type: 'string' }, cancion: { type: 'string' }, plataforma: { type: 'string', enum: ['TikTok', 'Instagram', 'Ambas'] }, fecha_inicio: { type: 'string', description: 'AAAA-MM-DD' }, fecha_termino: { type: 'string', description: 'AAAA-MM-DD' }, solicitado_por: { type: 'string' }, motivo }, ['campana_id', 'motivo']) },
   { name: 'ver_propuestas', description: 'Propuestas pendientes de aprobación y las últimas resueltas.', inputSchema: S({}) },
 ]
 
@@ -427,6 +431,51 @@ export async function ejecutar(db, nombre, a = {}, { agente = 'agente', hoy = ho
       if (await pendienteIgual(db, 'cambiar_estado', c.id, () => true)) falla(`Ya hay un cambio de estado pendiente para "${c.nombre}".`)
       const etiqueta = a.estado === 'Cerrada' ? 'Finalizar' : a.estado === 'Pausada' ? 'Pausar' : 'Activar'
       return guardarPropuesta(db, { agente, tipo: 'cambiar_estado', campana_id: c.id, resumen: `${etiqueta} ${c.nombre} (${c.estado} → ${a.estado})`, motivo: a.motivo, datos: { estado: a.estado, anterior: c.estado, vista: [] } })
+    }
+
+    case 'proponer_quitar_influencers': {
+      const c = await campana(db, a.campana_id); abierta(c)
+      const ids = [...new Set((a.influencer_ids || []).map(String))]
+      const cis = await filas(db, `SELECT ci.influencer_id, ci.estado, ci.estado_pago, ci.video_link_tt, ci.video_link_ig, ci.costo, i.nombre FROM campaign_influencers ci JOIN influencers i ON i.id = ci.influencer_id WHERE ci.campaign_id = $1 AND ci.influencer_id::text = ANY($2)`, [c.id, ids])
+      const noEstan = ids.filter(id => !cis.some(x => String(x.influencer_id) === id))
+      const bloqueados = cis.filter(x => x.estado === 'Publicado' || x.video_link_tt || x.video_link_ig || x.estado_pago === 'Pagado')
+      const lista = cis.filter(x => !bloqueados.includes(x))
+      if (!lista.length) falla(['Nadie para quitar.', noEstan.length && `No están en la campaña: ${noEstan.join(', ')}.`, bloqueados.length && `Ya publicaron o están pagados (no se quitan): ${bloqueados.map(x => x.nombre).join(', ')}.`].filter(Boolean).join(' '))
+      const pend = await filas(db, `SELECT datos FROM propuestas_agentes WHERE estado = 'pendiente' AND tipo = 'quitar_influencers' AND campaign_id = $1`, [c.id])
+      const yaPropuestos = new Set(pend.flatMap(p => ((typeof p.datos === 'string' ? JSON.parse(p.datos) : p.datos)?.influencers || []).map(i => String(i.influencer_id))))
+      const nuevos = lista.filter(x => !yaPropuestos.has(String(x.influencer_id)))
+      if (!nuevos.length) falla('Ya hay una propuesta pendiente para quitar a esos influencers.')
+      const datos = { influencers: nuevos.map(x => ({ influencer_id: x.influencer_id, nombre: x.nombre })), vista: nuevos.map(x => `${x.nombre} · ${x.estado}${num(x.costo) ? ` · ${plata(x.costo, c.moneda)}` : ''}`) }
+      const r = await guardarPropuesta(db, { agente, tipo: 'quitar_influencers', campana_id: c.id, resumen: `Quitar ${nuevos.length} influencer(s) de ${c.nombre}`, motivo: a.motivo, datos })
+      return { ...r, omitidos: { no_estan: noEstan, publicados_o_pagados: bloqueados.map(x => x.nombre), ya_propuestos: lista.filter(x => yaPropuestos.has(String(x.influencer_id))).map(x => x.nombre) } }
+    }
+
+    case 'proponer_editar_campana': {
+      const c = await campana(db, a.campana_id)
+      if (c.estado === 'Cancelada') falla(`"${c.nombre}" está Cancelada.`)
+      for (const k of ['fecha_inicio', 'fecha_termino']) if (a[k] && !/^\d{4}-\d{2}-\d{2}$/.test(a[k])) falla(`${k} debe ser AAAA-MM-DD.`)
+      const cambios = {}, vista = []
+      const fecha = v => (v ? String(v instanceof Date ? v.toISOString() : v).slice(0, 10) : '')
+      if (a.budget != null) { const b = Math.round(Number(a.budget)); if (b !== num(c.budget)) { cambios.budget = b; const pct = num(c.utilizable_pct) || 100; vista.push(`Budget: ${plata(c.budget, c.moneda)} → ${plata(b, c.moneda)} (utilizable ${pct}% = ${plata(b * pct / 100, c.moneda)})`) } }
+      if (a.brief != null && String(a.brief).trim() !== (c.brief || '').trim()) { cambios.brief = String(a.brief).trim(); vista.push(`Brief nuevo: ${cambios.brief.length > 160 ? cambios.brief.slice(0, 157) + '…' : cambios.brief}`) }
+      for (const [k, et] of [['artista', 'Artista'], ['cancion', 'Canción'], ['plataforma', 'Plataforma'], ['solicitado_por', 'Pidió']]) {
+        if (a[k] != null && String(a[k]).trim() && String(a[k]).trim() !== (c[k] || '')) { cambios[k] = String(a[k]).trim(); vista.push(`${et}: ${c[k] || '—'} → ${cambios[k]}`) }
+      }
+      for (const [k, et] of [['fecha_inicio', 'Inicio'], ['fecha_termino', 'Término']]) if (a[k] && a[k] !== fecha(c[k])) { cambios[k] = a[k]; vista.push(`${et}: ${fecha(c[k]) || '—'} → ${a[k]}`) }
+      const ini = cambios.fecha_inicio || fecha(c.fecha_inicio), fin = cambios.fecha_termino || fecha(c.fecha_termino)
+      if (ini && fin && fin < ini) falla('La fecha de término quedaría antes que la de inicio.')
+      if (cambios.artista || cambios.cancion) {
+        const art = cambios.artista || c.artista || '', can = cambios.cancion || c.cancion || ''
+        const nombre = art && can ? nombreCampana(c.tipo || 'Influencer MKT', art, can) : ''
+        if (!nombre) vista.push('⚠ El nombre de la campaña no se cambia (falta el artista o la canción).')
+        else if (nombre.toLowerCase() !== (c.nombre || '').toLowerCase()) {
+          if (await fila(db, `SELECT id FROM campaigns WHERE lower(nombre) = lower($1) AND id <> $2`, [nombre, c.id])) falla(`Ya existe otra campaña llamada ${nombre}.`)
+          cambios.nombre = nombre; vista.push(`Nombre: ${c.nombre} → ${nombre}`)
+        }
+      }
+      if (!Object.keys(cambios).length) falla('No hay cambios respecto de lo que ya está guardado.')
+      if (await pendienteIgual(db, 'editar_campana', c.id, () => true)) falla(`Ya hay una edición pendiente para "${c.nombre}". Que el equipo la apruebe o rechace primero.`)
+      return guardarPropuesta(db, { agente, tipo: 'editar_campana', campana_id: c.id, resumen: `Editar ${c.nombre}`, motivo: a.motivo, datos: { cambios, vista } })
     }
 
     case 'ver_propuestas': {
