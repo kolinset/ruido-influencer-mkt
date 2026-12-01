@@ -7,6 +7,7 @@ const ALL_ITEMS = [
   { id: 'campanas',  label: 'Campañas',  icon: '◎' },
   { id: 'clientes',  label: 'Clientes',  icon: '◍' },
   { id: 'servicios', label: 'Servicios', icon: '◐' },
+  { id: 'clipping',  label: 'Clipping',  icon: '✂︎' },
 ]
 
 function useIsMobile() {
@@ -34,6 +35,7 @@ export default function Sidebar({ page, setPage, onLogout }) {
     { id: 'campanas',  label: 'Campañas',  icon: '◎' },
     { id: 'servicios', label: 'Servicios', icon: '◐' },
     { id: 'socialboost', label: 'Social Boost', icon: '♪' },
+    { id: 'clipping', label: 'Clipping', icon: '✂︎' },
   ]
 
   // ─── MOBILE: barra inferior + menú deslizable ───

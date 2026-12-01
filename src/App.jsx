@@ -19,9 +19,11 @@ const VistaReporte = lazy(() => import('./components/VistaReporte'))
 const VistaClienteDashboard = lazy(() => import('./components/VistaClienteDashboard'))
 const VistaEditor = lazy(() => import('./components/VistaEditor'))
 const SocialBoost = lazy(() => import('./components/SocialBoost'))
+const ClippingAdmin = lazy(() => import('./clip/Admin'))
+const ClipApp = lazy(() => import('./clip/ClipApp'))
 
 // Dirección de cada página del menú
-const RUTAS = { dashboard: '/', roster: '/roster', campanas: '/campanas', clientes: '/clientes', servicios: '/servicios', socialboost: '/socialboost', 'pagos-globales': '/pagos' }
+const RUTAS = { dashboard: '/', roster: '/roster', campanas: '/campanas', clientes: '/clientes', servicios: '/servicios', socialboost: '/socialboost', clipping: '/clipping', 'pagos-globales': '/pagos' }
 const paginaDeRuta = ([seccion, id]) => {
   if (seccion === 'clientes' && id) return 'cliente-detail'
   if (seccion === 'pagos') return 'pagos-globales'
@@ -53,8 +55,11 @@ export default function App() {
   const [clientDashboardToken, setClientDashboardToken] = useState(null)
   const [editorToken, setEditorToken] = useState(null)
   const [selectedClient, setSelectedClient] = useState(null)
+  // Páginas públicas de los cliperos (/clip/...): tienen su propia cuenta, no usan el login de Roster
+  const esClipero = ruta[0] === 'clip'
 
   useEffect(() => {
+    if (esClipero) return
     const params = new URLSearchParams(window.location.search)
     const token = params.get('token')
     const report = params.get('report')
@@ -107,6 +112,7 @@ export default function App() {
   if (publicToken) return <><Ambient /><Suspense fallback={<Cargando />}><VistaCliente token={publicToken} /></Suspense></>
   if (reportToken) return <><Ambient /><Suspense fallback={<Cargando />}><VistaReporte token={reportToken} /></Suspense></>
   if (clientDashboardToken) return <><Ambient /><Suspense fallback={<Cargando />}><VistaClienteDashboard token={clientDashboardToken} /></Suspense></>
+  if (esClipero) return <><Ambient /><Suspense fallback={<Cargando />}><ClipApp /></Suspense></>
   if (editorToken) return <><Ambient /><Suspense fallback={<Cargando />}><VistaEditor token={editorToken} /></Suspense></>
 
   if (!auth) return <><Ambient /><Login onLogin={() => setAuth(true)} /></>
@@ -124,6 +130,7 @@ export default function App() {
         {page === 'clientes'       && <Clientes onSelectCliente={handleSelectCliente} />}
         {page === 'servicios'      && <Servicios />}
         {page === 'socialboost'    && <SocialBoost />}
+        {page === 'clipping'       && <ClippingAdmin ruta={ruta.slice(1)} />}
         {page === 'pagos-globales' && <PagosGlobales onBack={() => handleSetPage('dashboard')} />}
         {page === 'cliente-detail' && String(selectedClient?.id) === clienteId && (
           <ClienteDashboard

@@ -1,0 +1,176 @@
+// Pruebas de la plataforma de clipping contra un Postgres real en memoria (PGlite) con supabase/clip.sql.
+import { describe, it, expect, beforeEach } from 'vitest'
+import { PGlite } from '@electric-sql/pglite'
+import { readFileSync } from 'node:fs'
+import { ejecutarClip, resolverSesion, viernesDePago, brutoBoleta, metaPorClipero } from './_clip.js'
+
+const SECRETO = 'x'.repeat(40)
+const ESQUEMA = readFileSync(new URL('../supabase/clip.sql', import.meta.url), 'utf8')
+const T0 = new Date('2026-12-01T15:00:00Z') // martes
+const dias = d => new Date(T0.getTime() + d * 86400000)
+let db
+
+const admin = (accion, datos, ahora = T0) => ejecutarClip(accion, datos, { db, sesion: { tipo: 'admin', email: 'a@k.com' }, ahora, secreto: SECRETO, tc: null })
+const anon = (accion, datos, ahora = T0) => ejecutarClip(accion, datos, { db, sesion: null, ahora, secreto: SECRETO, tc: null })
+async function como(token, accion, datos, ahora = T0, tc = null) {
+  const sesion = await resolverSesion(db, { clipToken: token, secreto: SECRETO, ahora })
+  return ejecutarClip(accion, datos, { db, sesion, ahora, secreto: SECRETO, tc })
+}
+const nuevaCampana = (extra = {}) => admin('guardar_campana', { nombre: '[Clipping] "Kira" - "Luna"', artista: 'Kira', cancion: 'Luna', meta_views: 1000000, slots: 4, pago_clipero: 150000, estado: 'publicada', ...extra })
+const registrar = (email, extra = {}) => anon('registro', { nombre: email.split('@')[0], email, password: 'clave-segura', tiktok_usuario: '@' + email.split('@')[0], ...extra })
+
+beforeEach(async () => { db = new PGlite(); await db.exec(ESQUEMA) })
+
+describe('cálculos', () => {
+  it('meta por clipero = meta ÷ cupos (redondeado hacia arriba)', () => {
+    expect(metaPorClipero(1000000, 4)).toBe(250000)
+    expect(metaPorClipero(1000000, 3)).toBe(333334)
+  })
+  it('se paga el viernes de la misma semana; sábado y domingo pasan al siguiente', () => {
+    expect(viernesDePago('2026-12-01')).toBe('2026-12-04') // martes
+    expect(viernesDePago('2026-12-04')).toBe('2026-12-04') // viernes
+    expect(viernesDePago('2026-12-05')).toBe('2026-12-11') // sábado
+    expect(viernesDePago('2026-12-06')).toBe('2026-12-11') // domingo
+  })
+  it('bruto de la boleta según la retención', () => expect(brutoBoleta(150000, 15.25)).toBe(176991))
+})
+
+describe('flujo completo', () => {
+  it('invitación → registro con postulación → aceptación → videos → meta → boleta → pago', async () => {
+    const { id } = await nuevaCampana()
+    const { campanas } = await admin('admin_resumen')
+    const inv = await anon('invitacion', { token: campanas[0].invite_token })
+    expect(inv.campana).toMatchObject({ meta_clipero: 250000, pago_clipero: 150000, cupos_libres: 4 })
+
+    const { token, postulacion } = await registrar('cami@x.com', { invite_token: campanas[0].invite_token })
+    expect(postulacion.ok).toBe(true)
+    await expect(como(token, 'postular', { campana_id: id })).rejects.toThrow('Ya postulaste')
+
+    // Todavía no aceptado: no puede subir videos
+    let mis = await como(token, 'mis_campanas')
+    const pid = mis.participaciones[0].id
+    await expect(como(token, 'agregar_video', { participacion_id: pid, url: 'https://www.tiktok.com/@cami/video/111' })).rejects.toThrow('todavía no fue aceptada')
+
+    await admin('responder_solicitud', { id: pid, aceptar: true })
+    mis = await como(token, 'mis_campanas')
+    expect(mis.participaciones[0]).toMatchObject({ estado: 'activa', meta_views: 250000, pago: 150000, dias_restantes: 30 })
+
+    await como(token, 'agregar_video', { participacion_id: pid, url: 'https://www.tiktok.com/@cami/video/111?is_from_webapp=1' })
+    await como(token, 'agregar_video', { participacion_id: pid, url: 'https://www.tiktok.com/@cami/video/222' })
+    await expect(como(token, 'agregar_video', { participacion_id: pid, url: 'https://www.tiktok.com/@cami/video/222' })).rejects.toThrow('ya fue subido')
+    await expect(como(token, 'agregar_video', { participacion_id: pid, url: 'https://youtube.com/x' })).rejects.toThrow('no es un video de TikTok')
+
+    const det = await admin('admin_campana', { id })
+    const [v1, v2] = det.participaciones[0].lista_videos
+    await admin('set_views', { video_id: v1.id, views: 100000 })
+    expect((await como(token, 'mis_campanas')).participaciones[0].estado).toBe('activa')
+    await admin('set_views', { video_id: v2.id, views: 160000 }, dias(1)) // miércoles
+
+    mis = await como(token, 'mis_campanas', {}, dias(1))
+    expect(mis.participaciones[0]).toMatchObject({ estado: 'meta_lograda', views: 260000, pago_programado: '2026-12-04', boleta_bruto: 176991 })
+    // Después de la meta no se pueden quitar videos
+    await expect(como(token, 'quitar_video', { video_id: v1.id })).rejects.toThrow('no se pueden quitar')
+
+    await expect(admin('marcar_pagada', { id: pid })).rejects.toThrow('boleta')
+    await expect(como(token, 'subir_boleta', { participacion_id: pid, numero: '123' })).rejects.toThrow('datos de pago')
+    await como(token, 'guardar_perfil', { nombre: 'Cami', tiktok_usuario: 'cami', rut: '11.111.111-1', banco: 'BancoEstado', tipo_cuenta: 'Cuenta RUT', numero_cuenta: '11111111', titular: 'Cami' })
+    await como(token, 'subir_boleta', { participacion_id: pid, numero: '123', url: 'https://sii.cl/boleta/123' })
+    await admin('marcar_pagada', { id: pid })
+    const { pagos } = await admin('admin_pagos')
+    expect(pagos[0]).toMatchObject({ estado: 'pagada', boleta_numero: '123' })
+    const { notificaciones } = await como(token, 'notificaciones')
+    expect(notificaciones.map(x => x.tipo)).toEqual(expect.arrayContaining(['aceptado', 'meta', 'pago']))
+  })
+
+  it('no acepta más cliperos que cupos', async () => {
+    const { id } = await nuevaCampana({ slots: 1 })
+    const a = await registrar('a@x.com'), b = await registrar('b@x.com')
+    await como(a.token, 'postular', { campana_id: id }); await como(b.token, 'postular', { campana_id: id })
+    const { participaciones: [pa, pb] } = await admin('admin_campana', { id })
+    await admin('responder_solicitud', { id: pa.id, aceptar: true })
+    await expect(admin('responder_solicitud', { id: pb.id, aceptar: true })).rejects.toThrow('cupos')
+    const { campanas } = await como(b.token, 'feed')
+    expect(campanas[0].cupos_libres).toBe(0)
+  })
+
+  it('avisa inactividad una vez al día y marca incumplida al vencer el plazo', async () => {
+    const { id } = await nuevaCampana()
+    const { token } = await registrar('c@x.com')
+    await como(token, 'postular', { campana_id: id })
+    const { participaciones: [p] } = await admin('admin_campana', { id })
+    await admin('responder_solicitud', { id: p.id, aceptar: true })
+
+    let mis = await como(token, 'mis_campanas', {}, dias(3))
+    expect(mis.participaciones[0].inactivo).toBe(true)
+    await como(token, 'mis_campanas', {}, dias(3.2))
+    let { notificaciones } = await como(token, 'notificaciones')
+    expect(notificaciones.filter(x => x.tipo === 'inactividad')).toHaveLength(1)
+
+    mis = await como(token, 'mis_campanas', {}, dias(31))
+    expect(mis.participaciones[0]).toMatchObject({ estado: 'incumplida', motivo_incumplimiento: 'No llegó a la meta dentro del plazo' })
+  })
+
+  it('detecta videos borrados en el reporte de Tokchart; tras la meta avisa incumplimiento', async () => {
+    let posts = [{ video_id: '111', views: 300000, likes: 10 }]
+    const tc = { crear: async () => ({ uuid: 'u1', url: 'https://tokchart.com/campaigns/u1' }), actualizar: async () => {}, leer: async () => posts }
+    const { id } = await nuevaCampana()
+    const { token } = await registrar('d@x.com')
+    await como(token, 'postular', { campana_id: id })
+    const { participaciones: [p] } = await admin('admin_campana', { id })
+    await admin('responder_solicitud', { id: p.id, aceptar: true })
+    await como(token, 'agregar_video', { participacion_id: p.id, url: 'https://www.tiktok.com/@d/video/111' }, T0, tc)
+    let mis = await como(token, 'mis_campanas', {}, dias(1), tc)
+    expect(mis.participaciones[0]).toMatchObject({ estado: 'meta_lograda', views: 300000 })
+
+    posts = []
+    mis = await como(token, 'mis_campanas', {}, dias(2), tc)
+    expect(mis.participaciones[0]).toMatchObject({ videos_eliminados: 1, views: 0 })
+    const { avisos } = await admin('admin_resumen', {}, dias(2))
+    expect(avisos.some(a => a.tipo === 'incumplimiento' && /borró un video/.test(a.texto))).toBe(true)
+    await admin('marcar_incumplida', { id: p.id, motivo: 'Borró videos después de lograr la meta' }, dias(2))
+    mis = await como(token, 'mis_campanas', {}, dias(2), tc)
+    expect(mis.participaciones[0].estado).toBe('incumplida')
+  })
+})
+
+describe('seguridad', () => {
+  it('un clipero no puede usar acciones de la agencia ni ver campañas de otros', async () => {
+    const { id } = await nuevaCampana()
+    const a = await registrar('e@x.com'), b = await registrar('f@x.com')
+    await como(a.token, 'postular', { campana_id: id })
+    await expect(como(a.token, 'admin_resumen')).rejects.toThrow('Solo la agencia')
+    const { participaciones: [p] } = await admin('admin_campana', { id })
+    await admin('responder_solicitud', { id: p.id, aceptar: true })
+    await expect(como(b.token, 'agregar_video', { participacion_id: p.id, url: 'https://www.tiktok.com/@f/video/9' })).rejects.toThrow('No encontramos')
+    await expect(como('basura.token', 'yo')).rejects.toThrow('Inicia sesión')
+  })
+
+  it('login con contraseña; bloquear cierra la sesión', async () => {
+    await registrar('g@x.com')
+    await expect(anon('login', { email: 'g@x.com', password: 'mala-clave' })).rejects.toThrow('incorrectos')
+    const { token } = await anon('login', { email: 'G@x.com', password: 'clave-segura' })
+    const { cliperos } = await admin('admin_cliperos')
+    await admin('bloquear_clipero', { id: cliperos[0].id, bloquear: true })
+    await expect(como(token, 'yo')).rejects.toThrow('Inicia sesión')
+    await expect(anon('login', { email: 'g@x.com', password: 'clave-segura' })).rejects.toThrow('bloqueada')
+  })
+})
+
+describe('agencia y Tokchart', () => {
+  it('sin token de API: se vincula un reporte existente y se leen sus métricas', async () => {
+    const tc = { leer: async () => [{ video_id: '555', views: 90000, likes: 4000, comments: 120, shares: 300, saves: 80, thumb: 'https://assets.tokchart.com/t.jpg' }] }
+    const { id } = await nuevaCampana()
+    const { token } = await registrar('i@x.com')
+    await como(token, 'postular', { campana_id: id })
+    const { participaciones: [p] } = await admin('admin_campana', { id })
+    await admin('responder_solicitud', { id: p.id, aceptar: true })
+    await como(token, 'agregar_video', { participacion_id: p.id, url: 'https://www.tiktok.com/@i/video/555' }, T0, tc)
+    await expect(ejecutarClip('vincular_reporte', { id, url: 'https://otro.com/x' }, { db, sesion: { tipo: 'admin' }, ahora: T0, tc })).rejects.toThrow('Tokchart')
+    await ejecutarClip('vincular_reporte', { id, url: 'https://tokchart.com/campaigns/11111111-2222-3333-4444-555555555555' }, { db, sesion: { tipo: 'admin' }, ahora: T0, tc })
+    const m = await ejecutarClip('admin_metricas', { id }, { db, sesion: { tipo: 'admin' }, ahora: T0, tc })
+    expect(m.total).toMatchObject({ views: 90000, likes: 4000, comments: 120, shares: 300, saves: 80, videos: 1 })
+    expect(m.evolucion).toEqual([{ fecha: '2026-12-01', views: 90000 }])
+    expect(m.cliperos[0]).toMatchObject({ views: 90000, videos: 1 })
+    expect(m.videos[0].thumb).toContain('tokchart')
+  })
+})

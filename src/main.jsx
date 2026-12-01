@@ -11,7 +11,10 @@ if ((navigator.hardwareConcurrency || 8) <= 4 || (navigator.deviceMemory || 8) <
 
 // Sin estas variables la app no puede conectarse a Supabase y quedaría en blanco.
 // (Pasa típicamente en las vistas previas de Vercel si las variables solo están en "Production".)
-if (!import.meta.env.VITE_SUPABASE_URL || !import.meta.env.VITE_SUPABASE_ANON_KEY) {
+if (import.meta.env.DEV && !import.meta.env.VITE_SUPABASE_URL) {
+  // npm run dev sin Supabase: solo Clipping con la base local de prueba (ver dev/clipDev.js)
+  import('./clip/Local.jsx').then(({ default: ClipLocal }) => root.render(<React.StrictMode><ClipLocal /></React.StrictMode>))
+} else if (!import.meta.env.VITE_SUPABASE_URL || !import.meta.env.VITE_SUPABASE_ANON_KEY) {
   root.render(
     <div style={{ minHeight: '100vh', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 24, fontFamily: 'system-ui, sans-serif', textAlign: 'center', color: '#555' }}>
       <div>
