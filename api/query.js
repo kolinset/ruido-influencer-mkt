@@ -54,7 +54,13 @@ export default async function handler(req, res) {
     const result = await pool.query(sqlText, Array.isArray(params) ? params : [])
     return res.status(200).json({ rows: result.rows })
   } catch (e) {
-    console.error('DB error:', e.message)
+    console.error('DB error:', name || 'sql', e.message)
+    // Las páginas públicas nunca ven el mensaje de la base (daría pistas de cómo está armada).
+    // Datos mal formados (código 22xxx) o parámetros que no calzan (08P01) son culpa de quien llama → 400.
+    if (name !== undefined) {
+      const malPedida = /^22/.test(e.code || '') || e.code === '08P01'
+      return res.status(malPedida ? 400 : 500).json({ error: malPedida ? 'Consulta inválida' : 'Error del servidor' })
+    }
     return res.status(500).json({ error: e.message })
   }
 }
