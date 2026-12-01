@@ -221,7 +221,7 @@ export default function VistaClienteDashboard({ token }) {
       }
 
       const clientInfo = tokenData[0]
-      const camps = await publicSql('campanasDelPortal', clientInfo.client_id)
+      const camps = await publicSql('campanasDelPortal', t)
       setData({ client: clientInfo, camps })
     } catch (e) { console.error(e); setError('error') }
     setLoading(false)
@@ -234,7 +234,7 @@ export default function VistaClienteDashboard({ token }) {
 
     if (isPlaylisting) {
       try {
-        const playlists = await publicSql('playlistsDeCampana', camp.id)
+        const playlists = await publicSql('playlistsDeCampana', camp.id, token)
         setSelectedCamp({ ...camp, influencers: [], playlists })
       } catch (e) { console.error(e) }
       return
@@ -242,13 +242,13 @@ export default function VistaClienteDashboard({ token }) {
 
     if (isEspecial) {
       // Lista de videos (si falla, la campaña se abre igual sin la lista)
-      const links = await publicSql('linksDeCampana', camp.id).catch(() => [])
+      const links = await publicSql('linksDeCampana', camp.id, token).catch(() => [])
       setSelectedCamp({ ...camp, influencers: [], playlists: [], links })
       return
     }
 
     try {
-      const rows = await publicSql('influencersDeCampanaPortal', camp.id, camp.plataforma)
+      const rows = await publicSql('influencersDeCampanaPortal', camp.id, camp.plataforma, token)
       setSelectedCamp({ ...camp, influencers: rows, playlists: [] })
     } catch (e) { console.error(e) }
   }
@@ -717,7 +717,7 @@ export default function VistaClienteDashboard({ token }) {
 
       {tab === 'socialboost' && client.social_boost_activo ? (
         <div style={{ padding: isMobile ? '18px 16px' : '28px 40px' }}>
-          <VistaSocialBoost isMobile={isMobile} />
+          <VistaSocialBoost isMobile={isMobile} token={token} />
           <div style={{ marginTop: 28, display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 6, fontSize: 11, color: '#CCC' }}>
             Portal generado por <Logo height={10} dark style={{ opacity: 0.4 }} />
           </div>

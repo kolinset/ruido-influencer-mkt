@@ -174,3 +174,45 @@ describe('agencia y Tokchart', () => {
     expect(m.videos[0].thumb).toContain('tokchart')
   })
 })
+
+describe('seguridad reforzada', () => {
+  const conIp = (accion, datos, ip, ahora = T0) => ejecutarClip(accion, datos, { db, sesion: null, ahora, secreto: SECRETO, tc: null, ip })
+
+  it('frena a quien prueba contraseñas (por cuenta y por conexión)', async () => {
+    await registrar('j@x.com')
+    for (let i = 0; i < 8; i++) await expect(conIp('login', { email: 'j@x.com', password: 'mala-' + i }, '1.1.1.1')).rejects.toThrow('incorrectos')
+    // Ni con la contraseña buena, ni desde otra conexión, hasta que pasen 15 minutos
+    await expect(conIp('login', { email: 'j@x.com', password: 'clave-segura' }, '2.2.2.2')).rejects.toThrow('Demasiados intentos')
+    const { token } = await conIp('login', { email: 'j@x.com', password: 'clave-segura' }, '2.2.2.2', dias(0.02))
+    expect(token).toBeTruthy()
+  })
+
+  it('limita las cuentas nuevas por conexión', async () => {
+    for (let i = 0; i < 5; i++) await conIp('registro', { nombre: 'n', email: `r${i}@x.com`, password: 'clave-segura', tiktok_usuario: 'r' + i }, '3.3.3.3')
+    await expect(conIp('registro', { nombre: 'n', email: 'r9@x.com', password: 'clave-segura', tiktok_usuario: 'r9' }, '3.3.3.3')).rejects.toThrow('demasiadas cuentas')
+  })
+
+  it('limpia lo que escriben los cliperos y rechaza links peligrosos', async () => {
+    const { token } = await anon('registro', { nombre: 'Ana‮\u0000', email: 'k@x.com', password: 'clave-segura', tiktok_usuario: '@ana"><script>' })
+    const { perfil } = await como(token, 'yo')
+    expect(perfil).toMatchObject({ nombre: 'Ana', tiktok_usuario: 'anascript' })
+    await expect(anon('registro', { nombre: 'x', email: 'l@x.com', password: 'a'.repeat(201), tiktok_usuario: 'l' })).rejects.toThrow('demasiado larga')
+    await expect(nuevaCampana({ audio_url: 'javascript:alert(1)' })).rejects.toThrow('https://')
+  })
+
+  it('el feed no entrega datos internos de la campaña', async () => {
+    await nuevaCampana()
+    const { token } = await registrar('m@x.com')
+    const { campanas: [c] } = await como(token, 'feed')
+    expect(c.invite_token).toBeUndefined()
+    expect(Object.keys(c)).not.toEqual(expect.arrayContaining(['reporte_url', 'tokchart_uuid', 'sync_error']))
+  })
+
+  it('un token de clipero alterado o de otro tipo no sirve', async () => {
+    const { token } = await registrar('o@x.com')
+    const [datos, firma] = token.split('.')
+    const falso = Buffer.from(JSON.stringify({ ...JSON.parse(Buffer.from(datos, 'base64url')), t: 'admin' })).toString('base64url')
+    await expect(como(`${falso}.${firma}`, 'yo')).rejects.toThrow('Inicia sesión')
+    await expect(como(`${falso}.${firma}`, 'admin_resumen')).rejects.toThrow('Solo la agencia')
+  })
+})

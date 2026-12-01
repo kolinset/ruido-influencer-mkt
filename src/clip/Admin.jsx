@@ -563,7 +563,43 @@ function AjustesAdmin() {
         <Campo label="Email para recibir boletas"><input className="input" type="email" value={f.email_boletas} onChange={set('email_boletas')} /></Campo>
         <Accion className="btn-red" ok="Ajustes guardados" hacer={() => admin('guardar_ajustes', f)}>Guardar</Accion>
       </div>
+      <Seguridad />
     </div>
   )
 }
 
+
+// Estado de seguridad de la base y de Supabase (solo lectura)
+function Seguridad() {
+  const { cargando, datos, error, recargar } = useCarga(() => admin('seguridad'))
+  if (cargando && !datos) return <div className="card" style={{ padding: 20, marginTop: 14 }}><Cargando /></div>
+  if (error) return <div className="card" style={{ padding: 20, marginTop: 14 }}><Fallo error={error} reintentar={recargar} /></div>
+  const a = datos.auth
+  const items = [
+    [!datos.sin_rls.length, 'RLS activado en todas las tablas', datos.sin_rls.length ? `Sin RLS: ${datos.sin_rls.join(', ')}. Corre supabase/seguridad.sql.` : 'La clave pública de Supabase no puede leer la base.'],
+    [!datos.con_permisos_publicos.length, 'Sin permisos para la clave pública', datos.con_permisos_publicos.length ? `Con permisos: ${datos.con_permisos_publicos.join(', ')}. Corre supabase/seguridad.sql.` : 'Los roles anon y authenticated no tienen acceso a las tablas.'],
+    [datos.limite_intentos, 'Límite de intentos de login', datos.limite_intentos ? 'Activo para cliperos.' : 'Falta la tabla clip_intentos: corre supabase/seguridad.sql.'],
+  ]
+  if (a?.error) items.push([false, 'Configuración de Supabase Auth', `No se pudo leer: ${a.error}`])
+  else if (a) {
+    items.push([!a.registro_abierto, 'Registro público de Supabase cerrado', a.registro_abierto
+      ? 'Está abierto: cualquiera puede crearse una cuenta. Roster igual no la deja entrar (solo la agencia), pero ciérralo: Supabase → Authentication → Sign In / Providers → desactivar "Allow new users to sign up".'
+      : 'Nadie puede crearse una cuenta de Supabase por su cuenta.'])
+    items.push([a.admin_emails > 0, 'Lista de emails de la agencia (ADMIN_EMAILS)', a.admin_emails > 0
+      ? `${a.admin_emails} email${a.admin_emails > 1 ? 's' : ''} autorizado${a.admin_emails > 1 ? 's' : ''}.`
+      : 'No está configurada: por ahora solo entran las cuentas que ya existían antes del 1 de diciembre. Agrega ADMIN_EMAILS en Vercel.'])
+  } else items.push([true, 'Modo local de prueba', 'La revisión de Supabase Auth se hace en producción.'])
+  return (
+    <div className="card" style={{ padding: 20, marginTop: 14 }}>
+      <div className="entre"><div className="seccion" style={{ margin: 0 }}>Seguridad</div><button className="link" style={{ fontSize: 12 }} onClick={() => recargar()}>Revisar de nuevo</button></div>
+      <div style={{ marginTop: 10 }}>
+        {items.map(([ok, titulo, detalle]) => (
+          <div key={titulo} className="video-row" style={{ alignItems: 'flex-start' }}>
+            <span className={`badge ${ok ? 'verde' : 'rojo'}`}>{ok ? '✓' : '✕'}</span>
+            <div style={{ flex: 1 }}><b style={{ fontSize: 13 }}>{titulo}</b><div className="muted" style={{ fontSize: 12, marginTop: 2 }}>{detalle}</div></div>
+          </div>
+        ))}
+      </div>
+    </div>
+  )
+}
