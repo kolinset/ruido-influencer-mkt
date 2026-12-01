@@ -1,6 +1,7 @@
 import pg from 'pg'
 import { createClient } from '@supabase/supabase-js'
 import { obtenerMetricas } from './_metricas.js'
+import { cronClip } from './clip.js'
 import { calcMetas, totalRestante, TOTAL_SEMANA } from '../src/lib/sbMetas.js'
 
 // Resumen diario por mail: 3 datos de cada campaña activa + Social Boost de la semana.
@@ -442,6 +443,8 @@ export default async function handler(req, res) {
     // Solo el envío automático cambia estados (ver la vista previa no toca nada)
     const activadas = esCron ? await activarProgramadas(hoyChile()) : []
     if (esCron) await purgarBasurero()
+    // Clipping con cliperos: views de Tokchart, avisos de inactividad y plazos vencidos (si falla, sigue el resumen)
+    if (esCron) await cronClip(pool).catch(e => console.error('clipping diario:', e.message))
     const resumen = await armarResumen(activadas)
     const html = htmlResumen(resumen, appUrl)
     if (preview && !esCron) {

@@ -5,11 +5,11 @@ export const TOKCHART = 'https://tokchart.com/api/v1'
 export const TT_REPORT_BASE = 'https://tokchart.com/campaigns/'
 export const IG_REPORT_BASE = 'https://tokchart.com/campaigns/instagram/'
 
-export async function tokchart(path, body) {
+export async function tokchart(path, body, token = process.env.TOKCHART_API_TOKEN) {
   const r = await fetch(TOKCHART + path, {
     method: 'POST',
     headers: {
-      Authorization: `Bearer ${process.env.TOKCHART_API_TOKEN}`,
+      Authorization: `Bearer ${token}`,
       Accept: 'application/json',
       'Content-Type': 'application/json',
     },
