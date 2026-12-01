@@ -8,7 +8,7 @@ import { tokchartCall } from '../lib/links'
 // Al aprobar, api/propuestas.js aplica el cambio (en una transacción) con tu sesión.
 // Si no hay pendientes (o el parche SQL aún no se ejecutó), no se muestra nada.
 
-const ICONO = { crear_campana: '🆕', lista_influencers: '👥', actualizar_influencer: '✏️', agregar_links: '🔗', cambiar_estado: '🏁' }
+const ICONO = { crear_campana: '🆕', lista_influencers: '👥', actualizar_influencer: '✏️', agregar_links: '🔗', cambiar_estado: '🏁', quitar_influencers: '➖', editar_campana: '📝' }
 
 function hace(f) {
   const min = Math.floor((Date.now() - new Date(f).getTime()) / 60000)
