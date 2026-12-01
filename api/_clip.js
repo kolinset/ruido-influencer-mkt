@@ -17,7 +17,11 @@ const falla = (m, s) => { throw new ErrorClip(m, s) }
 const q = async (db, text, params = []) => (await db.query(text, params)).rows
 const uno = async (db, text, params) => (await q(db, text, params))[0]
 const n = v => v == null ? null : Number(v)
-const texto = (v, max = 2000) => String(v ?? '').trim().slice(0, max)
+// Texto limpio: sin caracteres de control (salvo saltos de línea), recortado
+const texto = (v, max = 2000) => String(v ?? '').replace(/[\u0000-\u0009\u000B-\u001F\u007F\u200B-\u200F\u202A-\u202E\u2066-\u2069]/g, '').trim().slice(0, max)
+const usuarioTikTok = v => texto(v, 60).replace(/^@/, '').replace(/[^A-Za-z0-9._]/g, '').slice(0, 30)
+const linkWeb = (v, que) => { const u = texto(v, 500); if (u && !/^https:\/\/[^\s]+$/i.test(u)) falla(`${que} debe ser un link que empiece con https://`); return u }
+const MAX_PASS = 200
 const entero = (v, { min = 0, max = 1e12 } = {}) => {
   const x = Math.round(Number(String(v ?? '').replace(/[.\s$]/g, '').replace(',', '.')))
   return Number.isFinite(x) && x >= min && x <= max ? x : null
@@ -53,6 +57,17 @@ async function registrarDiario(db, participacionId, ahora) {
     VALUES ($1, $2, COALESCE((SELECT SUM(views) FROM clip_videos WHERE participacion_id = $1 AND estado = 'ok'), 0))
     ON CONFLICT (participacion_id, fecha) DO UPDATE SET views = EXCLUDED.views`, [participacionId, fechaChile(ahora)])
 }
+
+// ───── Límite de intentos (login y registro) ─────
+// Cuenta intentos en clip_intentos en una ventana de tiempo; si se pasa del máximo, frena con 429.
+async function limitar(db, claves, { max, minutos, ahora, mensaje }) {
+  const desde = new Date(ahora.getTime() - minutos * 60000).toISOString()
+  for (const clave of claves) {
+    const { n: hechos } = await uno(db, 'SELECT COUNT(*)::int AS n FROM clip_intentos WHERE clave = $1 AND created_at > $2', [clave, desde])
+    if (n(hechos) >= max) falla(mensaje || `Demasiados intentos. Espera ${minutos} minutos y vuelve a probar.`, 429)
+  }
+}
+const anotarIntento = (db, claves, ahora) => Promise.all(claves.map(c => db.query('INSERT INTO clip_intentos (clave, created_at) VALUES ($1, $2)', [c, ahora.toISOString()])))
 
 // ───── Lecturas compartidas ─────
 const COLS_CAMPANA = `c.id, c.nombre, c.artista, c.cancion, c.descripcion, c.requisitos, c.audio_url, c.plataforma,
@@ -136,6 +151,8 @@ async function evaluarMeta(db, participacionId, ahora) {
 
 // Plazo vencido sin meta → incumplimiento. Sin publicar hace N días → aviso (máximo uno al día).
 export async function mantenimiento(db, ahora) {
+  // Los intentos de login de hace más de un día ya no sirven
+  await db.query('DELETE FROM clip_intentos WHERE created_at < $1', [new Date(ahora.getTime() - DIA).toISOString()]).catch(() => {})
   const activas = await q(db, `${SQL_PARTICIPACIONES} WHERE p.estado = 'activa'`)
   for (const r of activas) {
     const p = armarParticipacion(r, ahora, null)
@@ -254,17 +271,21 @@ const PUBLICAS = {
   },
 
   async registro(db, d, ctx) {
+    const porIp = [`registro:ip:${ctx.ip || '?'}`]
+    await limitar(db, porIp, { max: 5, minutos: 60, ahora: ctx.ahora, mensaje: 'Se crearon demasiadas cuentas desde esta conexión. Prueba en una hora.' })
     const nombre = texto(d.nombre, 120), email = texto(d.email, 200).toLowerCase(), password = String(d.password || '')
-    const tiktok = texto(d.tiktok_usuario, 60).replace(/^@/, '')
+    const tiktok = usuarioTikTok(d.tiktok_usuario)
     if (!nombre) falla('Escribe tu nombre.')
-    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) falla('El email no es válido.')
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(email)) falla('El email no es válido.')
     if (password.length < 8) falla('La contraseña debe tener al menos 8 caracteres.')
+    if (password.length > MAX_PASS) falla('La contraseña es demasiado larga.')
     if (!tiktok) falla('Escribe tu usuario de TikTok.')
     if (await uno(db, 'SELECT 1 FROM clip_cuentas WHERE email = $1', [email])) falla('Ya existe una cuenta con ese email. Inicia sesión.', 409)
     const inv = d.invite_token ? await uno(db, `SELECT id FROM clip_campanas WHERE invite_token = $1 AND estado <> 'borrador'`, [texto(d.invite_token, 64)]) : null
     const cuenta = await uno(db, `INSERT INTO clip_cuentas (nombre, email, pass_hash, tiktok_usuario, telefono, invitado_por, created_at)
       VALUES ($1,$2,$3,$4,$5,$6,$7) RETURNING id, sesion_version`,
-      [nombre, email, await hashPassword(password), tiktok, texto(d.telefono, 30), inv?.id || null, ctx.ahora.toISOString()])
+      [nombre, email, await hashPassword(password), tiktok, texto(d.telefono, 30).replace(/[^\d+ ()-]/g, ''), inv?.id || null, ctx.ahora.toISOString()])
+    await anotarIntento(db, porIp, ctx.ahora)
     let postulacion = null
     if (inv) {
       try { postulacion = await CLIPERO.postular(db, { campana_id: inv.id, mensaje: texto(d.mensaje, 1000) }, { ...ctx, sesion: { tipo: 'clipero', cuenta } }) }
@@ -274,10 +295,16 @@ const PUBLICAS = {
   },
 
   async login(db, d, ctx) {
-    const email = texto(d.email, 200).toLowerCase()
+    const email = texto(d.email, 200).toLowerCase(), password = String(d.password || '').slice(0, MAX_PASS)
+    // Máximo 8 intentos fallidos por cuenta y 30 por conexión cada 15 minutos
+    await limitar(db, [`login:email:${email}`], { max: 8, minutos: 15, ahora: ctx.ahora })
+    await limitar(db, [`login:ip:${ctx.ip || '?'}`], { max: 30, minutos: 15, ahora: ctx.ahora })
     const c = await uno(db, 'SELECT id, pass_hash, bloqueada, sesion_version FROM clip_cuentas WHERE email = $1', [email])
-    const ok = c ? await verificarPassword(String(d.password || ''), c.pass_hash) : await verificarPassword('x', 'scrypt$AAAA$AAAA')
-    if (!c || !ok) falla('Email o contraseña incorrectos.', 401)
+    const ok = c ? await verificarPassword(password, c.pass_hash) : await verificarPassword('x', 'scrypt$AAAA$AAAA')
+    if (!c || !ok) {
+      await anotarIntento(db, [`login:email:${email}`, `login:ip:${ctx.ip || '?'}`], ctx.ahora)
+      falla('Email o contraseña incorrectos.', 401)
+    }
     if (c.bloqueada) falla('Tu cuenta está bloqueada. Escríbenos para revisarla.', 403)
     return { token: crearToken({ id: c.id, version: n(c.sesion_version) }, ctx.secreto, ctx.ahora.getTime()) }
   },
@@ -295,7 +322,7 @@ const CLIPERO = {
         (SELECT COUNT(*) FROM clip_participaciones p WHERE p.campana_id = c.id AND p.estado IN ${OCUPA}) AS cupos_ocupados,
         (SELECT estado FROM clip_participaciones p WHERE p.campana_id = c.id AND p.cuenta_id = $1) AS mi_estado
       FROM clip_campanas c WHERE c.estado = 'publicada' ORDER BY c.created_at DESC`, [sesion.cuenta.id])
-    return { campanas: rows.map(c => ({ ...campanaPublica(c), mi_estado: c.mi_estado || null, invite_token: c.invite_token })) }
+    return { campanas: rows.map(c => ({ ...campanaPublica(c), mi_estado: c.mi_estado || null })) }
   },
 
   async postular(db, d, { sesion, ahora }) {
@@ -361,15 +388,21 @@ const CLIPERO = {
     const campos = ['nombre', 'tiktok_usuario', 'telefono', 'rut', 'banco', 'tipo_cuenta', 'numero_cuenta', 'titular']
     const vals = campos.map(k => texto(d[k], 120))
     if (!vals[0]) falla('El nombre no puede quedar vacío.')
-    vals[1] = vals[1].replace(/^@/, '')
+    vals[1] = usuarioTikTok(vals[1])
+    vals[2] = vals[2].replace(/[^\d+ ()-]/g, '')
+    vals[3] = vals[3].replace(/[^\dkK.-]/g, '')
+    vals[6] = vals[6].replace(/[^\d-]/g, '')
     await db.query(`UPDATE clip_cuentas SET ${campos.map((k, i) => `${k} = $${i + 2}`).join(', ')} WHERE id = $1`, [sesion.cuenta.id, ...vals])
     return { ok: true }
   },
 
   async cambiar_password(db, d, { sesion, secreto, ahora }) {
+    const clave = [`password:cuenta:${sesion.cuenta.id}`]
+    await limitar(db, clave, { max: 5, minutos: 15, ahora })
     const c = await uno(db, 'SELECT pass_hash, sesion_version FROM clip_cuentas WHERE id = $1', [sesion.cuenta.id])
-    if (!(await verificarPassword(String(d.actual || ''), c.pass_hash))) falla('La contraseña actual no es correcta.')
+    if (!(await verificarPassword(String(d.actual || '').slice(0, MAX_PASS), c.pass_hash))) { await anotarIntento(db, clave, ahora); falla('La contraseña actual no es correcta.') }
     if (String(d.nueva || '').length < 8) falla('La nueva contraseña debe tener al menos 8 caracteres.')
+    if (String(d.nueva).length > MAX_PASS) falla('La contraseña es demasiado larga.')
     const r = await uno(db, 'UPDATE clip_cuentas SET pass_hash = $2, sesion_version = sesion_version + 1 WHERE id = $1 RETURNING sesion_version',
       [sesion.cuenta.id, await hashPassword(String(d.nueva))])
     return { token: crearToken({ id: sesion.cuenta.id, version: n(r.sesion_version) }, secreto, ahora.getTime()) }
@@ -380,9 +413,8 @@ const CLIPERO = {
       WHERE p.id = $1 AND p.cuenta_id = $2`, [uuid(d.participacion_id, 'Campaña'), sesion.cuenta.id])
     if (!p) falla('No encontramos esa campaña.', 404)
     if (p.estado !== 'meta_lograda') falla(p.estado === 'pagada' ? 'Esta campaña ya fue pagada.' : 'La boleta se sube cuando logras la meta.')
-    const numero = texto(d.numero, 40), url = texto(d.url, 500)
+    const numero = texto(d.numero, 40), url = linkWeb(d.url, 'El link de la boleta')
     if (!numero) falla('Escribe el número de la boleta.')
-    if (url && !/^https:\/\//i.test(url)) falla('El link de la boleta debe empezar con https://')
     const perfil = await uno(db, 'SELECT rut, banco, numero_cuenta, titular FROM clip_cuentas WHERE id = $1', [sesion.cuenta.id])
     if (!(perfil.rut && perfil.banco && perfil.numero_cuenta && perfil.titular)) falla('Completa tus datos de pago en tu perfil antes de subir la boleta.')
     await db.query('UPDATE clip_participaciones SET boleta_numero = $2, boleta_url = $3, boleta_at = $4 WHERE id = $1', [p.id, numero, url, ahora.toISOString()])
@@ -445,7 +477,7 @@ const ADMIN = {
     if (pago == null) falla('El pago por clipero debe ser un número.')
     if (!dur || !inac) falla('Revisa el plazo y los días de inactividad.')
     const estado = ['borrador', 'publicada', 'cerrada', 'finalizada'].includes(d.estado) ? d.estado : 'borrador'
-    const vals = [nombre, texto(d.artista, 120), texto(d.cancion, 120), texto(d.descripcion, 4000), texto(d.requisitos, 4000), texto(d.audio_url, 500), meta, slots, pago, dur, inac, estado]
+    const vals = [nombre, texto(d.artista, 120), texto(d.cancion, 120), texto(d.descripcion, 4000), texto(d.requisitos, 4000), linkWeb(d.audio_url, 'El link del sonido'), meta, slots, pago, dur, inac, estado]
     if (d.id) {
       const id = uuid(d.id, 'Campaña')
       const { ocupados } = await uno(db, `SELECT COUNT(*) AS ocupados FROM clip_participaciones WHERE campana_id = $1 AND estado IN ${OCUPA}`, [id])
@@ -614,6 +646,16 @@ const ADMIN = {
   },
 
   async ajustes(db) { return { ajustes: await ajustes(db) } },
+
+  // Estado de seguridad (pestaña Ajustes): tablas sin RLS, permisos de la clave pública y registro público de Supabase
+  async seguridad(db, _d, { revisarAuth }) {
+    const sinRls = (await q(db, `SELECT tablename FROM pg_tables WHERE schemaname = 'public' AND NOT rowsecurity ORDER BY tablename`)).map(r => r.tablename)
+    const conPermisos = (await q(db, `SELECT DISTINCT table_name FROM information_schema.role_table_grants
+      WHERE table_schema = 'public' AND grantee IN ('anon', 'authenticated') ORDER BY table_name`)).map(r => r.table_name)
+    const intentos = !!(await uno(db, `SELECT 1 FROM pg_tables WHERE schemaname = 'public' AND tablename = 'clip_intentos'`))
+    const auth = revisarAuth ? await revisarAuth().catch(e => ({ error: e.message })) : null
+    return { sin_rls: sinRls, con_permisos_publicos: conPermisos, limite_intentos: intentos, auth }
+  },
 
   async guardar_ajustes(db, d) {
     const ret = Number(String(d.retencion_pct ?? '').replace(',', '.'))

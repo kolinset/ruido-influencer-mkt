@@ -124,3 +124,11 @@ CREATE TABLE IF NOT EXISTS clip_views_diarias (
   views bigint NOT NULL DEFAULT 0,
   PRIMARY KEY (participacion_id, fecha)
 );
+
+-- Intentos de login y registro (para frenar a quien prueba contraseñas). También está en seguridad.sql.
+CREATE TABLE IF NOT EXISTS clip_intentos (
+  id bigserial PRIMARY KEY,
+  clave text NOT NULL,
+  created_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS clip_intentos_clave ON clip_intentos (clave, created_at);

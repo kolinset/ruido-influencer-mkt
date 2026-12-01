@@ -1,5 +1,5 @@
 import pg from 'pg'
-import { createClient } from '@supabase/supabase-js'
+import { adminDeReq } from './_sesion.js'
 import { obtenerMetricas } from './_metricas.js'
 import { cronClip } from './clip.js'
 import { calcMetas, totalRestante, TOTAL_SEMANA } from '../src/lib/sbMetas.js'
@@ -14,7 +14,6 @@ import { calcMetas, totalRestante, TOTAL_SEMANA } from '../src/lib/sbMetas.js'
 export const config = { maxDuration: 60 }
 
 const pool = new pg.Pool({ connectionString: process.env.SUPABASE_DB_URL, ssl: { rejectUnauthorized: false }, max: 1 })
-const supabaseAuth = createClient(process.env.VITE_SUPABASE_URL, process.env.VITE_SUPABASE_ANON_KEY)
 
 const RETENCION_HONORARIOS = 0.1525
 const IVA = 0.19
@@ -424,12 +423,7 @@ async function enviarMail(html, fecha) {
   return { enviadoA: para, id: j.id }
 }
 
-async function esAdmin(req) {
-  const h = req.headers.authorization || ''
-  if (!h.startsWith('Bearer ')) return false
-  const { data, error } = await supabaseAuth.auth.getUser(h.slice(7))
-  return !error && !!data?.user
-}
+const esAdmin = async req => !!(await adminDeReq(req))
 
 export default async function handler(req, res) {
   const auth = req.headers.authorization || ''

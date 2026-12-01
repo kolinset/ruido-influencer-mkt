@@ -106,7 +106,7 @@ export default function VistaReporte({ token }) {
 
       const campInfo = tokenData[0]
 
-      const postsData = await publicSql('postsDeReporte', campInfo.campaign_id)
+      const postsData = await publicSql('postsDeReporte', campInfo.campaign_id, t)
 
       const grouped = {}
       postsData.forEach(row => {

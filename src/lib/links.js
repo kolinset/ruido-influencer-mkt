@@ -102,6 +102,12 @@ export async function tokchartCall(body) {
 
 // ───── Métricas leídas de Tokchart (vía /api/metricas; funciona con o sin login) ─────
 // `cancion = true` para canciones de Social Boost
+// En las páginas públicas el link secreto viene en la URL; el servidor lo exige si no hay sesión de Roster.
+function linkDeAcceso() {
+  const p = new URLSearchParams(window.location.search)
+  return p.get('token') || p.get('report') || p.get('clientDashboard') || undefined
+}
+
 export async function getMetricas(id, forzar = false, cancion = false) {
   const { data: { session } } = await supabase.auth.getSession()
   const res = await fetch('/api/metricas', {
@@ -110,7 +116,7 @@ export async function getMetricas(id, forzar = false, cancion = false) {
       'Content-Type': 'application/json',
       ...(session ? { Authorization: `Bearer ${session.access_token}` } : {}),
     },
-    body: JSON.stringify({ ...(cancion ? { cancion_id: id } : { campaign_id: id }), forzar }),
+    body: JSON.stringify({ ...(cancion ? { cancion_id: id } : { campaign_id: id }), forzar, acceso: linkDeAcceso() }),
   })
   const json = await res.json().catch(() => ({}))
   if (!res.ok) throw new Error(json.error || 'No se pudieron cargar las métricas')

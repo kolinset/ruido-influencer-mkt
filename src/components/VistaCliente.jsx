@@ -166,7 +166,7 @@ export default function VistaCliente({ token }) {
       const isPlaylisting = campInfo.tipo === 'Playlisting'
 
       if (isPlaylisting) {
-        const playlists = await publicSql('playlistsDeCampana', campInfo.id)
+        const playlists = await publicSql('playlistsDeCampana', campInfo.id, t)
         setCamp({
           nombre: campInfo.camp_nombre,
           cliente: campInfo.cliente,

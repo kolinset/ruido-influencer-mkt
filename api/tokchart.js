@@ -1,5 +1,5 @@
 import pg from 'pg'
-import { createClient } from '@supabase/supabase-js'
+import { adminDeReq } from './_sesion.js'
 import { isValidTikTokUrl, isTikTokHost, expandTikTok } from './_tiktok.js'
 import { tokchart, TT_REPORT_BASE, IG_REPORT_BASE, uuidDeReporteTT, uuidDeReporteIG, reelIG } from './_tokchartApi.js'
 
@@ -9,7 +9,6 @@ import { tokchart, TT_REPORT_BASE, IG_REPORT_BASE, uuidDeReporteTT, uuidDeReport
 const MAX_CONVERTIR = 16 // links cortos que se convierten por pulsación (para no pasar el tiempo límite)
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 
-const supabaseAuth = createClient(process.env.VITE_SUPABASE_URL, process.env.VITE_SUPABASE_ANON_KEY)
 const pool = new pg.Pool({ connectionString: process.env.SUPABASE_DB_URL, ssl: { rejectUnauthorized: false }, max: 1 })
 
 const esMovilTT = u => isTikTokHost(u) && (/^https?:\/\/(vt|vm|m)\.tiktok\.com\//i.test(u) || /^https?:\/\/(www\.)?tiktok\.com\/t\//i.test(u))
@@ -86,10 +85,7 @@ async function marcarEnviados(campaignId, plat, urls) {
 export default async function handler(req, res) {
   if (req.method !== 'POST') return res.status(405).json({ error: 'Método no permitido' })
 
-  const token = (req.headers.authorization || '').startsWith('Bearer ') ? req.headers.authorization.slice(7) : null
-  if (!token) return res.status(401).json({ error: 'No autorizado. Iniciá sesión de nuevo.' })
-  const { data, error } = await supabaseAuth.auth.getUser(token)
-  if (error || !data?.user) return res.status(401).json({ error: 'Sesión inválida o expirada.' })
+  if (!(await adminDeReq(req))) return res.status(401).json({ error: 'Sesión inválida o expirada. Iniciá sesión de nuevo.' })
 
   if (!process.env.TOKCHART_API_TOKEN) return res.status(500).json({ error: 'Falta configurar TOKCHART_API_TOKEN en Vercel.' })
 

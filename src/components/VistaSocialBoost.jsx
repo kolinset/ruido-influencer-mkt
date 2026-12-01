@@ -22,7 +22,7 @@ const MAX_MES = 120
 const primerNombre = n => (n || '').split(' ')[0]
 const COLORES = ['#C4501A', '#3B5BDB', '#1D9E75', '#BA7517', '#7C3AED', '#0369A1', '#C2185B']
 
-export default function VistaSocialBoost({ isMobile }) {
+export default function VistaSocialBoost({ isMobile, token }) {
   const [inicio, setInicio] = useState(mondayOf(ymd(new Date())))
   const [slots, setSlots] = useState([])
   const [kpi, setKpi] = useState({ mes: 0, semana: 0 })
@@ -33,7 +33,7 @@ export default function VistaSocialBoost({ isMobile }) {
   const [videos, setVideos] = useState([])
   const [cuentasOn, setCuentasOn] = useState(false) // la agencia activó la pestaña "Cuentas" para el portal
   const [verCuentas, setVerCuentas] = useState(false)
-  useEffect(() => { publicSql('sbCuentasPortal').then(r => setCuentasOn(r[0]?.valor === true)).catch(() => {}) }, [])
+  useEffect(() => { publicSql('sbCuentasPortal', token).then(r => setCuentasOn(r[0]?.valor === true)).catch(() => {}) }, [])
 
   const mes = firstOfMonth(inicio)
   const esActual = inicio === mondayOf(ymd(new Date()))
@@ -42,9 +42,9 @@ export default function VistaSocialBoost({ isMobile }) {
     setLoading(true)
     try {
       // En paralelo lo que no depende de la semana
-      const [semR, kMes, reparto] = await Promise.all([publicSql('sbSemana', inicio), publicSql('sbVideosDelMes', mes), publicSql('sbRepartoDelMes', mes)])
+      const [semR, kMes, reparto] = await Promise.all([publicSql('sbSemana', inicio, token), publicSql('sbVideosDelMes', mes, token), publicSql('sbRepartoDelMes', mes, token)])
       const sem = semR[0]
-      const [slotsR, kSem] = sem ? await Promise.all([publicSql('sbSlotsDeSemana', sem.id), publicSql('sbVideosDeSemana', sem.id)]) : [[], [{ n: 0 }]]
+      const [slotsR, kSem] = sem ? await Promise.all([publicSql('sbSlotsDeSemana', sem.id, token), publicSql('sbVideosDeSemana', sem.id, token)]) : [[], [{ n: 0 }]]
       setIgual(!!sem?.sin_prioridad)
       setSlots(slotsR)
       setKpi({ mes: kMes[0].n, semana: kSem[0].n })
@@ -57,7 +57,7 @@ export default function VistaSocialBoost({ isMobile }) {
   async function abrir(s) {
     setAbierta(s); setVideos([])
     try {
-      setVideos(await publicSql('sbVideosDeCancion', s.cancion_id))
+      setVideos(await publicSql('sbVideosDeCancion', s.cancion_id, token))
     } catch (e) { console.error(e) }
   }
 

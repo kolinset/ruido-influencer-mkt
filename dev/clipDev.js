@@ -32,7 +32,7 @@ export function clipDev(env = {}) {
         try {
           const adminEmail = req.headers['x-clip-dev-admin'] === '1' ? 'agencia@local' : null
           const sesion = await resolverSesion(db, { adminEmail, clipToken: req.headers['x-clip-token'], secreto, ahora })
-          enviar(200, await ejecutarClip(body.accion, body.datos, { db, sesion, ahora, secreto, tc, expand: expandTikTok, dev: true }))
+          enviar(200, await ejecutarClip(body.accion, body.datos, { db, sesion, ahora, secreto, tc, expand: expandTikTok, dev: true, ip: req.socket.remoteAddress }))
         } catch (e) {
           if (e instanceof ErrorClip) return enviar(e.status, { error: e.message })
           console.error('[clip]', e)
