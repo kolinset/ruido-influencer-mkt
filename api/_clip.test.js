@@ -216,3 +216,31 @@ describe('seguridad reforzada', () => {
     await expect(como(`${falso}.${firma}`, 'admin_resumen')).rejects.toThrow('Solo la agencia')
   })
 })
+
+describe('varios links a la vez', () => {
+  it('agrega los válidos, avisa repetidos e inválidos, resuelve links cortos y respeta el máximo', async () => {
+    const { id } = await nuevaCampana()
+    const { token } = await registrar('vale@x.com')
+    await como(token, 'postular', { campana_id: id })
+    const { participaciones: [p] } = await admin('admin_campana', { id })
+    await admin('responder_solicitud', { id: p.id, aceptar: true })
+    await como(token, 'agregar_video', { participacion_id: p.id, url: 'https://www.tiktok.com/@vale/video/100' })
+
+    const sesion = await resolverSesion(db, { clipToken: token, secreto: SECRETO, ahora: T0 })
+    const expand = async u => (u === 'https://vt.tiktok.com/corto/' ? 'https://www.tiktok.com/@vale/video/300' : null)
+    const varios = texto => ejecutarClip('agregar_videos', { participacion_id: p.id, texto }, { db, sesion, ahora: T0, secreto: SECRETO, tc: null, expand })
+
+    const r = await varios(`https://www.tiktok.com/@vale/video/200
+      https://vt.tiktok.com/corto/, https://www.tiktok.com/@vale/video/100
+      https://www.tiktok.com/@vale/video/200?lang=es
+      https://youtube.com/watch?v=1`)
+    expect(r.agregados.map(a => a.url)).toEqual(['https://www.tiktok.com/@vale/video/200', 'https://www.tiktok.com/@vale/video/300'])
+    expect(r.repetidos).toHaveLength(2) // el 100 ya estaba y el 200 venía dos veces
+    expect(r.invalidos).toEqual(['https://youtube.com/watch?v=1'])
+    expect((await como(token, 'mis_campanas')).participaciones[0].videos).toBe(3)
+
+    const muchos = Array.from({ length: 31 }, (_, i) => `https://www.tiktok.com/@vale/video/9${i}`).join('\n')
+    await expect(varios(muchos)).rejects.toThrow('hasta 30')
+    await expect(varios('   ')).rejects.toThrow('Pega el link')
+  })
+})

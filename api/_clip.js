@@ -21,6 +21,13 @@ const n = v => v == null ? null : Number(v)
 const texto = (v, max = 2000) => String(v ?? '').replace(/[\u0000-\u0009\u000B-\u001F\u007F\u200B-\u200F\u202A-\u202E\u2066-\u2069]/g, '').trim().slice(0, max)
 const usuarioTikTok = v => texto(v, 60).replace(/^@/, '').replace(/[^A-Za-z0-9._]/g, '').slice(0, 30)
 const linkWeb = (v, que) => { const u = texto(v, 500); if (u && !/^https:\/\/[^\s]+$/i.test(u)) falla(`${que} debe ser un link que empiece con https://`); return u }
+const MAX_LINKS = 30
+// Saca los links de un texto pegado (uno por línea, separados por espacios, comas o punto y coma)
+const linksDelTexto = t => {
+  const todos = String(t || '').split(/[\s,;"]+/).map(x => x.trim()).filter(Boolean)
+  const links = todos.filter(x => /^https?:\/\//i.test(x))
+  return links.length ? links : todos.slice(0, 1) // un link sin https:// igual se revisa (y se avisa si no sirve)
+}
 const MAX_PASS = 200
 const entero = (v, { min = 0, max = 1e12 } = {}) => {
   const x = Math.round(Number(String(v ?? '').replace(/[.\s$]/g, '').replace(',', '.')))
@@ -354,23 +361,58 @@ const CLIPERO = {
     }
   },
 
-  async agregar_video(db, d, { sesion, ahora, tc, expand }) {
+  // Un link (se mantiene por compatibilidad): mismos mensajes de error de siempre.
+  async agregar_video(db, d, ctx) {
+    const r = await CLIPERO.agregar_videos(db, { participacion_id: d.participacion_id, links: [d.url], uno: true }, ctx)
+    return { ok: true, video_id: r.agregados[0].id, url: r.agregados[0].url }
+  },
+
+  // Varios links de una vez (pegados en un cuadro, como en las campañas de Roster). Hasta MAX_LINKS por envío.
+  // Los que fallan no frenan a los demás: se devuelve qué se agregó, qué estaba repetido y qué no era válido.
+  async agregar_videos(db, d, { sesion, ahora, tc, expand }) {
     const pid = uuid(d.participacion_id, 'Campaña')
     const p = await uno(db, `SELECT p.id, p.estado, p.campana_id FROM clip_participaciones p WHERE p.id = $1 AND p.cuenta_id = $2`, [pid, sesion.cuenta.id])
     if (!p) falla('No encontramos esa campaña.', 404)
     if (p.estado !== 'activa') falla(p.estado === 'solicitada' ? 'Tu postulación todavía no fue aceptada.' : 'Esta campaña ya no recibe videos tuyos.')
-    let url = texto(d.url, 500)
-    if (!url) falla('Pega el link del video.')
-    if (!isValidTikTokUrl(url) && expand) { try { url = (await expand(url)) || url } catch { /* se valida abajo */ } }
-    if (!isValidTikTokUrl(url)) falla('El link no es un video de TikTok válido (ej: https://www.tiktok.com/@usuario/video/123…).')
-    const { handle, video_id } = parseVideo(url)
-    if (await uno(db, 'SELECT 1 FROM clip_videos WHERE video_id = $1', [video_id])) falla('Ese video ya fue subido.', 409)
-    const limpio = `https://www.tiktok.com/@${handle}/video/${video_id}`
-    const v = await uno(db, `INSERT INTO clip_videos (participacion_id, url, video_id, handle, created_at) VALUES ($1,$2,$3,$4,$5) RETURNING id`,
-      [p.id, limpio, video_id, handle, ahora.toISOString()])
-    await db.query('UPDATE clip_participaciones SET aviso_inactividad_at = NULL WHERE id = $1', [p.id])
-    await enviarLinksATokchart(db, tc, p.campana_id)
-    return { ok: true, video_id: v.id, url: limpio }
+    const crudos = Array.isArray(d.links) ? d.links : linksDelTexto(d.texto)
+    const links = [...new Set(crudos.map(l => texto(l, 500)).filter(Boolean))]
+    if (!links.length) falla('Pega el link del video.')
+    if (links.length > MAX_LINKS) falla(`Puedes agregar hasta ${MAX_LINKS} links por vez.`)
+
+    // Links cortos (vt.tiktok.com…) → link completo, de a 4 en paralelo
+    const resueltos = []
+    for (let i = 0; i < links.length; i += 4) {
+      resueltos.push(...await Promise.all(links.slice(i, i + 4).map(async url => {
+        if (!isValidTikTokUrl(url) && expand) { try { url = (await expand(url)) || url } catch { /* se valida abajo */ } }
+        return url
+      })))
+    }
+
+    const agregados = [], repetidos = [], invalidos = []
+    const vistos = new Set()
+    for (let i = 0; i < links.length; i++) {
+      const url = resueltos[i]
+      if (!isValidTikTokUrl(url)) {
+        if (d.uno) falla('El link no es un video de TikTok válido (ej: https://www.tiktok.com/@usuario/video/123…).')
+        invalidos.push(links[i]); continue
+      }
+      const { handle, video_id } = parseVideo(url)
+      if (vistos.has(video_id) || await uno(db, 'SELECT 1 FROM clip_videos WHERE video_id = $1', [video_id])) {
+        if (d.uno) falla('Ese video ya fue subido.', 409)
+        repetidos.push(links[i]); continue
+      }
+      vistos.add(video_id)
+      const limpio = `https://www.tiktok.com/@${handle}/video/${video_id}`
+      const v = await uno(db, `INSERT INTO clip_videos (participacion_id, url, video_id, handle, created_at) VALUES ($1,$2,$3,$4,$5)
+        ON CONFLICT DO NOTHING RETURNING id`, [p.id, limpio, video_id, handle, ahora.toISOString()])
+      if (!v) { repetidos.push(links[i]); continue }
+      agregados.push({ id: v.id, url: limpio })
+    }
+    if (agregados.length) {
+      await db.query('UPDATE clip_participaciones SET aviso_inactividad_at = NULL WHERE id = $1', [p.id])
+      await enviarLinksATokchart(db, tc, p.campana_id)
+    }
+    return { ok: true, agregados, repetidos, invalidos }
   },
 
   // Solo antes de lograr la meta (p. ej. un link equivocado). Después, borrar es incumplimiento.
