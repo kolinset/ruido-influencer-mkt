@@ -112,9 +112,21 @@ function TarjetaTrabajo({ p, boleta, perfil, recargar }) {
   const falta = Math.max(0, p.meta_views - p.views)
 
   const [agregando, setAgregando] = useState(false)
+  const nLinks = new Set(url.split(/[\s,;"]+/).filter(x => /^https?:\/\//i.test(x))).size
   async function agregar(e) {
     e.preventDefault(); setAgregando(true)
-    try { await llamar('agregar_video', { participacion_id: p.id, url }); setUrl(''); toast('Video agregado'); recargar() }
+    try {
+      const r = await llamar('agregar_videos', { participacion_id: p.id, texto: url })
+      const n = r.agregados.length
+      const partes = []
+      if (n) partes.push(n === 1 ? '1 video agregado' : `${n} videos agregados`)
+      if (r.repetidos.length) partes.push(`${r.repetidos.length} ya estaba${r.repetidos.length === 1 ? '' : 'n'} subido${r.repetidos.length === 1 ? '' : 's'}`)
+      if (r.invalidos.length) partes.push(`${r.invalidos.length} no ${r.invalidos.length === 1 ? 'es un video' : 'son videos'} de TikTok`)
+      // Lo que no entró queda en el cuadro para que lo puedan corregir
+      setUrl(r.invalidos.join('\n'))
+      toast(partes.join(' · '), !n)
+      if (n) recargar()
+    }
     catch (err) { toast(err.message, true) } finally { setAgregando(false) }
   }
 
@@ -155,9 +167,15 @@ function TarjetaTrabajo({ p, boleta, perfil, recargar }) {
       {lograda && <PanelBoleta p={p} boleta={boleta} perfil={perfil} recargar={recargar} />}
 
       {p.estado === 'activa' && (
-        <form onSubmit={agregar} className="fila" style={{ marginTop: 16 }}>
-          <input className="input" placeholder="Pega el link de tu video de TikTok" value={url} onChange={e => setUrl(e.target.value)} />
-          <button className="btn-red" type="submit" disabled={agregando || !url.trim()}>{agregando ? '…' : 'Agregar'}</button>
+        <form onSubmit={agregar} style={{ marginTop: 16 }}>
+          <div className="fila" style={{ alignItems: 'flex-end' }}>
+            <textarea className="input" rows={nLinks > 1 ? Math.min(6, nLinks + 1) : 1} style={{ resize: 'vertical', minHeight: 40, lineHeight: 1.45 }}
+              placeholder="Pega el link de tu video de TikTok (puedes pegar varios, uno por línea)" value={url} onChange={e => setUrl(e.target.value)} />
+            <button className="btn-red" type="submit" disabled={agregando || !url.trim()} style={{ flexShrink: 0 }}>
+              {agregando ? '…' : nLinks > 1 ? `Agregar ${nLinks}` : 'Agregar'}
+            </button>
+          </div>
+          {nLinks > 30 && <div className="muted" style={{ fontSize: 12, marginTop: 6 }}>Máximo 30 links por vez.</div>}
         </form>
       )}
 
