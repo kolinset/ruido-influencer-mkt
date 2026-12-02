@@ -1,5 +1,6 @@
 import { useState, useEffect, useCallback } from 'react'
 import { getMetricas } from '../lib/links'
+import { LinkPerfil, BotonVideo } from './Perfil'
 import useIsMobile from '../lib/useIsMobile'
 
 // Métricas de la campaña (leídas del reporte de Tokchart): tarjetas con totales y ranking de videos.
@@ -94,7 +95,7 @@ export function TablaVideos({ posts, isMobile, mostrarRed }) {
             <div style={{ display: 'flex', gap: 10, alignItems: 'center' }}>
               <Thumb src={thumbDe(p)} size={52} />
               <div style={{ flex: 1, minWidth: 0 }}>
-                <div style={{ fontSize: 14, fontWeight: 500, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{red(p)}{p.handle ? '@' + p.handle : 'Video'}</div>
+                <div style={{ fontSize: 14, fontWeight: 500, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{red(p)}{p.handle ? <LinkPerfil plat={p.plat} usuario={p.handle} style={{ color: '#C4501A', display: 'inline-block', padding: '8px 0', margin: '-8px 0' }}>@{p.handle} <span style={{ fontSize: 11, opacity: .6 }}>↗</span></LinkPerfil> : 'Video'}</div>
                 <div style={{ fontSize: 11.5, color: '#AAA', marginTop: 2 }}>{[p.followers ? `${fmt(p.followers)} seguidores` : null, p.fecha].filter(Boolean).join(' · ')}</div>
                 {p.cancion && <div style={{ fontSize: 11.5, color: '#888', marginTop: 2, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>♪ {sonidoDe(p)}</div>}
               </div>
@@ -111,7 +112,7 @@ export function TablaVideos({ posts, isMobile, mostrarRed }) {
                 </div>
               ))}
             </div>
-            {p.link && <a href={p.link} target="_blank" rel="noopener noreferrer" style={{ display: 'inline-block', marginTop: 8, fontSize: 12.5, color: '#C4501A', textDecoration: 'none', fontWeight: 500 }}>Ver video ↗</a>}
+            {p.link && <div style={{ marginTop: 10 }}><BotonVideo href={p.link} /></div>}
           </div>
         ))
       ) : (
@@ -137,7 +138,7 @@ export function TablaVideos({ posts, isMobile, mostrarRed }) {
                     <td key={c.k} className="td" style={{ padding: '9px 7px', fontSize: 12.5 }}>
                       <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
                         <Thumb src={thumbDe(p)} size={38} />
-                        <span style={{ fontWeight: 500, whiteSpace: 'nowrap' }}>{red(p)}{p.handle ? '@' + p.handle : 'Video'}</span>
+                        <span style={{ fontWeight: 500, whiteSpace: 'nowrap' }}>{red(p)}{p.handle ? <LinkPerfil plat={p.plat} usuario={p.handle} /> : 'Video'}</span>
                       </div>
                     </td>
                   ) : c.izq ? (
