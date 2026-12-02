@@ -55,6 +55,7 @@ export default async function handler(req, res) {
   } catch (e) {
     if (e instanceof ErrorClip) return res.status(e.status).json({ error: e.message })
     if (/clip_intentos" does not exist/.test(e.message)) return res.status(503).json({ error: 'Falta correr supabase/seguridad.sql en Supabase.' })
+    if (/column "(motivo_rechazo|rechazado_at|whatsapp_boletas)" does not exist/.test(e.message)) return res.status(503).json({ error: 'Falta correr supabase/clip-v2.sql en Supabase.' })
     if (/clip_\w+" does not exist/.test(e.message)) return res.status(503).json({ error: 'Falta correr supabase/clip.sql en Supabase.' })
     console.error('clip', accion, e)
     return res.status(500).json({ error: 'Error del servidor. Intenta de nuevo.' })

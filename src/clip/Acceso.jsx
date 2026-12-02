@@ -51,7 +51,10 @@ function FormRegistro({ onSesion, inviteToken, textoBoton = 'Crear mi cuenta' })
       <Campo label="Email"><input className="input" type="email" autoComplete="email" value={f.email} onChange={set('email')} /></Campo>
       <div className="form-row-2">
         <Campo label="Contraseña"><input className="input" type="password" autoComplete="new-password" placeholder="Mínimo 8 caracteres" value={f.password} onChange={set('password')} /></Campo>
-        <Campo label="WhatsApp (opcional)"><input className="input" type="tel" autoComplete="tel" placeholder="+56 9…" value={f.telefono} onChange={set('telefono')} /></Campo>
+        <Campo label="WhatsApp"><input className="input" type="tel" autoComplete="tel" inputMode="tel" required placeholder="+56 9 1234 5678" value={f.telefono} onChange={set('telefono')} /></Campo>
+      </div>
+      <div className="aviso gris" style={{ marginBottom: 14, fontSize: 12.5 }}>
+        🔒 Todos los datos que nos entregas son privados. Tu WhatsApp es para que seas parte de la <b>comunidad de clippers KOLINSET</b> y te enteres de las campañas que vamos publicando.
       </div>
       {error && <div className="aviso rojo" style={{ marginBottom: 12 }}>{error}</div>}
       <button className="btn-red" style={{ width: '100%', justifyContent: 'center' }} disabled={ocupado}>{ocupado ? 'Creando…' : textoBoton}</button>
@@ -134,7 +137,7 @@ export function Invitacion({ token, sesion, onSesion }) {
           <div className="aviso gris">Esta campaña ya no tiene cupos o no está recibiendo postulaciones. Crea tu cuenta igual para ver las próximas campañas.</div>
         ) : modo === 'postular' ? (
           <>
-            <div style={{ fontSize: 16, fontWeight: 600, marginBottom: 6 }}>¿Le entras?</div>
+            <div style={{ fontSize: 16, fontWeight: 600, marginBottom: 6 }}>¿Te sumas?</div>
             <p className="muted" style={{ fontSize: 13, marginBottom: 16 }}>Te avisamos apenas la agencia acepte tu postulación.</p>
             <button className="btn-red" style={{ width: '100%', justifyContent: 'center' }} disabled={postulando} onClick={postular}>{postulando ? 'Enviando…' : 'Postular a esta campaña'}</button>
           </>

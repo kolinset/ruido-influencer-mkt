@@ -17,7 +17,7 @@ async function como(token, accion, datos, ahora = T0, tc = null) {
   return ejecutarClip(accion, datos, { db, sesion, ahora, secreto: SECRETO, tc })
 }
 const nuevaCampana = (extra = {}) => admin('guardar_campana', { nombre: '[Clipping] "Kira" - "Luna"', artista: 'Kira', cancion: 'Luna', meta_views: 1000000, slots: 4, pago_clipero: 150000, estado: 'publicada', ...extra })
-const registrar = (email, extra = {}) => anon('registro', { nombre: email.split('@')[0], email, password: 'clave-segura', tiktok_usuario: '@' + email.split('@')[0], ...extra })
+const registrar = (email, extra = {}) => anon('registro', { nombre: email.split('@')[0], email, password: 'clave-segura', tiktok_usuario: '@' + email.split('@')[0], telefono: '+56 9 1234 5678', ...extra })
 
 beforeEach(async () => { db = new PGlite(); await db.exec(ESQUEMA) })
 
@@ -73,7 +73,7 @@ describe('flujo completo', () => {
 
     await expect(admin('marcar_pagada', { id: pid })).rejects.toThrow('boleta')
     await expect(como(token, 'subir_boleta', { participacion_id: pid, numero: '123' })).rejects.toThrow('datos de pago')
-    await como(token, 'guardar_perfil', { nombre: 'Cami', tiktok_usuario: 'cami', rut: '11.111.111-1', banco: 'BancoEstado', tipo_cuenta: 'Cuenta RUT', numero_cuenta: '11111111', titular: 'Cami' })
+    await como(token, 'guardar_perfil', { nombre: 'Cami', tiktok_usuario: 'cami', rut: '11.111.111-1', banco: 'BancoEstado', tipo_cuenta: 'Cuenta RUT', numero_cuenta: '11111111', titular: 'Cami', telefono: '+56 9 1234 5678' })
     await como(token, 'subir_boleta', { participacion_id: pid, numero: '123', url: 'https://sii.cl/boleta/123' })
     await admin('marcar_pagada', { id: pid })
     const { pagos } = await admin('admin_pagos')
@@ -188,15 +188,15 @@ describe('seguridad reforzada', () => {
   })
 
   it('limita las cuentas nuevas por conexión', async () => {
-    for (let i = 0; i < 5; i++) await conIp('registro', { nombre: 'n', email: `r${i}@x.com`, password: 'clave-segura', tiktok_usuario: 'r' + i }, '3.3.3.3')
-    await expect(conIp('registro', { nombre: 'n', email: 'r9@x.com', password: 'clave-segura', tiktok_usuario: 'r9' }, '3.3.3.3')).rejects.toThrow('demasiadas cuentas')
+    for (let i = 0; i < 5; i++) await conIp('registro', { nombre: 'n', email: `r${i}@x.com`, password: 'clave-segura', tiktok_usuario: 'r' + i, telefono: '+56911112222' }, '3.3.3.3')
+    await expect(conIp('registro', { nombre: 'n', email: 'r9@x.com', password: 'clave-segura', tiktok_usuario: 'r9', telefono: '+56911112222' }, '3.3.3.3')).rejects.toThrow('demasiadas cuentas')
   })
 
   it('limpia lo que escriben los cliperos y rechaza links peligrosos', async () => {
-    const { token } = await anon('registro', { nombre: 'Ana‮\u0000', email: 'k@x.com', password: 'clave-segura', tiktok_usuario: '@ana"><script>' })
+    const { token } = await anon('registro', { nombre: 'Ana‮\u0000', email: 'k@x.com', password: 'clave-segura', tiktok_usuario: '@ana"><script>', telefono: '+56911112222' })
     const { perfil } = await como(token, 'yo')
     expect(perfil).toMatchObject({ nombre: 'Ana', tiktok_usuario: 'anascript' })
-    await expect(anon('registro', { nombre: 'x', email: 'l@x.com', password: 'a'.repeat(201), tiktok_usuario: 'l' })).rejects.toThrow('demasiado larga')
+    await expect(anon('registro', { nombre: 'x', email: 'l@x.com', password: 'a'.repeat(201), tiktok_usuario: 'l', telefono: '+56911112222' })).rejects.toThrow('demasiado larga')
     await expect(nuevaCampana({ audio_url: 'javascript:alert(1)' })).rejects.toThrow('https://')
   })
 
@@ -242,5 +242,81 @@ describe('varios links a la vez', () => {
     const muchos = Array.from({ length: 31 }, (_, i) => `https://www.tiktok.com/@vale/video/9${i}`).join('\n')
     await expect(varios(muchos)).rejects.toThrow('hasta 30')
     await expect(varios('   ')).rejects.toThrow('Pega el link')
+  })
+})
+
+describe('rechazos, perfil del clipero y boleta', () => {
+  async function trabajando(email = 'rocio@x.com') {
+    const { id } = await nuevaCampana()
+    const { token } = await registrar(email)
+    await como(token, 'postular', { campana_id: id })
+    const { participaciones: [p] } = await admin('admin_campana', { id })
+    await admin('responder_solicitud', { id: p.id, aceptar: true })
+    return { id, token, pid: p.id }
+  }
+
+  it('WhatsApp obligatorio al registrarse y en el perfil', async () => {
+    await expect(registrar('sin@x.com', { telefono: '' })).rejects.toThrow('WhatsApp')
+    await expect(registrar('corto@x.com', { telefono: '123' })).rejects.toThrow('WhatsApp')
+    const { token } = await registrar('con@x.com')
+    await expect(como(token, 'guardar_perfil', { nombre: 'Con', telefono: '' })).rejects.toThrow('WhatsApp')
+  })
+
+  it('rechazar un video: deja de sumar, sale de Tokchart, el clipero ve el motivo y no lo puede quitar ni volver a subir', async () => {
+    const { id, token, pid } = await trabajando()
+    const enviados = []
+    const tc = { crear: async (_n, links) => { enviados.push(links); return { uuid: 'u1', url: 'https://tokchart.com/campaigns/u1' } }, actualizar: async (_u, links) => { enviados.push(links) }, leer: null }
+    const ctx = (sesion, extra = {}) => ({ db, sesion, ahora: T0, secreto: SECRETO, tc, ...extra })
+    const sesionClip = await resolverSesion(db, { clipToken: token, secreto: SECRETO, ahora: T0 })
+    await ejecutarClip('agregar_videos', { participacion_id: pid, texto: 'https://www.tiktok.com/@r/video/1 https://www.tiktok.com/@r/video/2' }, ctx(sesionClip))
+    const [v1, v2] = (await admin('admin_campana', { id })).participaciones[0].lista_videos.sort((a, b) => a.url.localeCompare(b.url))
+    await admin('set_views', { video_id: v1.id, views: 1000 }); await admin('set_views', { video_id: v2.id, views: 500 })
+
+    await expect(ejecutarClip('rechazar_video', { video_id: v1.id, motivo: '' }, ctx({ tipo: 'admin', email: 'a@k.com' }))).rejects.toThrow('motivo')
+    await ejecutarClip('rechazar_video', { video_id: v1.id, motivo: 'No usa el audio' }, ctx({ tipo: 'admin', email: 'a@k.com' }))
+    expect(enviados.at(-1)).toEqual(['https://www.tiktok.com/@r/video/2'])
+
+    const mis = (await como(token, 'mis_campanas')).participaciones[0]
+    expect(mis).toMatchObject({ views: 500, videos: 1, videos_rechazados: 1 })
+    expect(mis.lista_videos.find(v => v.id === v1.id)).toMatchObject({ estado: 'rechazado', motivo_rechazo: 'No usa el audio', url: 'https://www.tiktok.com/@r/video/1' })
+    await expect(como(token, 'quitar_video', { video_id: v1.id })).rejects.toThrow('rechazado')
+    await expect(como(token, 'agregar_video', { participacion_id: pid, url: 'https://www.tiktok.com/@r/video/1' })).rejects.toThrow('rechazado: No usa el audio')
+    const { notificaciones } = await como(token, 'notificaciones')
+    expect(notificaciones.some(n => n.tipo === 'video_rechazado' && n.texto.includes('No usa el audio'))).toBe(true)
+
+    await ejecutarClip('restaurar_video', { video_id: v1.id }, ctx({ tipo: 'admin', email: 'a@k.com' }))
+    expect((await como(token, 'mis_campanas')).participaciones[0]).toMatchObject({ views: 1500, videos_rechazados: 0 })
+    expect(enviados.at(-1)).toHaveLength(2)
+  })
+
+  it('si el rechazo lo deja bajo la meta, vuelve a trabajando y se cancela el pago programado', async () => {
+    const { id, token, pid } = await trabajando()
+    await como(token, 'agregar_video', { participacion_id: pid, url: 'https://www.tiktok.com/@r/video/9' })
+    const [v] = (await admin('admin_campana', { id })).participaciones[0].lista_videos
+    await admin('set_views', { video_id: v.id, views: 300000 })
+    expect((await como(token, 'mis_campanas')).participaciones[0].estado).toBe('meta_lograda')
+    const r = await admin('rechazar_video', { video_id: v.id, motivo: 'Video reciclado' })
+    expect(r.volvio_a_activa).toBe(true)
+    expect((await como(token, 'mis_campanas')).participaciones[0]).toMatchObject({ estado: 'activa', pago_programado: null })
+  })
+
+  it('la agencia ve el perfil completo con datos de pago; un clipero no puede', async () => {
+    const { token } = await trabajando('paz@x.com')
+    const { cliperos: [c] } = await admin('admin_cliperos')
+    expect(c.datos_pago_completos).toBe(false)
+    await como(token, 'guardar_perfil', { nombre: 'Paz', tiktok_usuario: 'paz', telefono: '+56 9 8888 7777', rut: '12.345.678-9', banco: 'Banco de Chile', tipo_cuenta: 'Cuenta vista', numero_cuenta: '000123', titular: 'Paz Rojas' })
+    const perfil = await admin('admin_clipero', { id: c.id })
+    expect(perfil.clipero).toMatchObject({ email: 'paz@x.com', telefono: '+56 9 8888 7777', rut: '12.345.678-9', banco: 'Banco de Chile', numero_cuenta: '000123', titular: 'Paz Rojas', datos_pago_completos: true })
+    expect(perfil.campanas).toHaveLength(1)
+    expect(perfil.clipero.pass_hash).toBeUndefined()
+    await expect(como(token, 'admin_clipero', { id: c.id })).rejects.toThrow('Solo la agencia')
+  })
+
+  it('la boleta trae el mail y el WhatsApp para enviarla', async () => {
+    const { token } = await trabajando()
+    const { boleta } = await como(token, 'mis_campanas')
+    expect(boleta).toMatchObject({ email: 'contacto@kolinset.com', whatsapp: '+56 9 5702 4328' })
+    await admin('guardar_ajustes', { ...(await admin('ajustes')).ajustes, whatsapp_boletas: '+56 9 1111 2222' })
+    expect((await como(token, 'mis_campanas')).boleta.whatsapp).toBe('+56 9 1111 2222')
   })
 })

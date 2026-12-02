@@ -98,7 +98,7 @@ CREATE TABLE IF NOT EXISTS clip_videos (
   thumb text NOT NULL DEFAULT '',
   publicado text NOT NULL DEFAULT '',  -- fecha de publicación según Tokchart
   visto_en_reporte boolean NOT NULL DEFAULT false,
-  estado text NOT NULL DEFAULT 'ok',    -- ok | eliminado
+  estado text NOT NULL DEFAULT 'ok',    -- ok | eliminado | rechazado
   eliminado_at timestamptz,
   views_at timestamptz,
   created_at timestamptz NOT NULL DEFAULT now()
@@ -132,3 +132,10 @@ CREATE TABLE IF NOT EXISTS clip_intentos (
   created_at timestamptz NOT NULL DEFAULT now()
 );
 CREATE INDEX IF NOT EXISTS clip_intentos_clave ON clip_intentos (clave, created_at);
+
+-- v2 (también en clip-v2.sql): videos rechazados con motivo y WhatsApp para boletas
+ALTER TABLE clip_videos ADD COLUMN IF NOT EXISTS motivo_rechazo text NOT NULL DEFAULT '';
+ALTER TABLE clip_videos ADD COLUMN IF NOT EXISTS rechazado_at timestamptz;
+ALTER TABLE clip_ajustes ADD COLUMN IF NOT EXISTS whatsapp_boletas text NOT NULL DEFAULT '';
+UPDATE clip_ajustes SET email_boletas = 'contacto@kolinset.com' WHERE id = 1 AND email_boletas = '';
+UPDATE clip_ajustes SET whatsapp_boletas = '+56 9 5702 4328' WHERE id = 1 AND whatsapp_boletas = '';

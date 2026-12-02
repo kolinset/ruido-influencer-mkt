@@ -22,6 +22,8 @@ const texto = (v, max = 2000) => String(v ?? '').replace(/[\u0000-\u0009\u000B-\
 const usuarioTikTok = v => texto(v, 60).replace(/^@/, '').replace(/[^A-Za-z0-9._]/g, '').slice(0, 30)
 const linkWeb = (v, que) => { const u = texto(v, 500); if (u && !/^https:\/\/[^\s]+$/i.test(u)) falla(`${que} debe ser un link que empiece con https://`); return u }
 const MAX_LINKS = 30
+const telefonoLimpio = t => texto(t, 30).replace(/[^\d+ ()-]/g, '').trim()
+const telefonoValido = t => t.replace(/\D/g, '').length >= 8
 // Saca los links de un texto pegado (uno por línea, separados por espacios, comas o punto y coma)
 const linksDelTexto = t => {
   const todos = String(t || '').split(/[\s,;"]+/).map(x => x.trim()).filter(Boolean)
@@ -99,7 +101,8 @@ const SQL_PARTICIPACIONES = `
          COALESCE((SELECT SUM(v.views) FROM clip_videos v WHERE v.participacion_id = p.id AND v.estado = 'ok'), 0) AS views,
          (SELECT COUNT(*) FROM clip_videos v WHERE v.participacion_id = p.id AND v.estado = 'ok') AS videos,
          (SELECT COUNT(*) FROM clip_videos v WHERE v.participacion_id = p.id AND v.estado = 'eliminado') AS videos_eliminados,
-         (SELECT MAX(v.created_at) FROM clip_videos v WHERE v.participacion_id = p.id) AS ultimo_video_at
+         (SELECT COUNT(*) FROM clip_videos v WHERE v.participacion_id = p.id AND v.estado = 'rechazado') AS videos_rechazados,
+         (SELECT MAX(v.created_at) FROM clip_videos v WHERE v.participacion_id = p.id AND v.estado <> 'rechazado') AS ultimo_video_at
   FROM clip_participaciones p
   JOIN clip_campanas c ON c.id = p.campana_id
   JOIN clip_cuentas a ON a.id = p.cuenta_id`
@@ -111,7 +114,7 @@ function armarParticipacion(r, ahora, retencion) {
   const activa = r.estado === 'activa'
   return {
     id: r.id, campana_id: r.campana_id, cuenta_id: r.cuenta_id, estado: r.estado, mensaje: r.mensaje,
-    meta_views: meta, pago: n(r.pago), views, videos: n(r.videos), videos_eliminados: n(r.videos_eliminados),
+    meta_views: meta, pago: n(r.pago), views, videos: n(r.videos), videos_eliminados: n(r.videos_eliminados), videos_rechazados: n(r.videos_rechazados),
     progreso: meta ? Math.min(1, views / meta) : 0,
     solicitada_at: r.solicitada_at, aceptada_at: r.aceptada_at, vence_at: r.vence_at, meta_lograda_at: r.meta_lograda_at,
     pago_programado: r.pago_programado, boleta_numero: r.boleta_numero, boleta_url: r.boleta_url, boleta_at: r.boleta_at,
@@ -128,12 +131,12 @@ function armarParticipacion(r, ahora, retencion) {
   }
 }
 
-const ajustes = db => uno(db, 'SELECT razon_social, rut, giro, direccion, email_boletas, retencion_pct FROM clip_ajustes WHERE id = 1')
-  .then(a => a ? { ...a, retencion_pct: n(a.retencion_pct) } : { razon_social: '', rut: '', giro: '', direccion: '', email_boletas: '', retencion_pct: 15.25 })
+const ajustes = db => uno(db, 'SELECT razon_social, rut, giro, direccion, email_boletas, whatsapp_boletas, retencion_pct FROM clip_ajustes WHERE id = 1')
+  .then(a => a ? { ...a, retencion_pct: n(a.retencion_pct) } : { razon_social: '', rut: '', giro: '', direccion: '', email_boletas: '', whatsapp_boletas: '', retencion_pct: 15.25 })
 
 async function videosDe(db, participacionIds) {
   if (!participacionIds.length) return {}
-  const rows = await q(db, `SELECT id, participacion_id, url, video_id, handle, views, likes, comments, shares, saves, thumb, publicado, estado, eliminado_at, views_at, created_at
+  const rows = await q(db, `SELECT id, participacion_id, url, video_id, handle, views, likes, comments, shares, saves, thumb, publicado, estado, eliminado_at, motivo_rechazo, rechazado_at, views_at, created_at
     FROM clip_videos WHERE participacion_id = ANY($1::uuid[]) ORDER BY created_at DESC`, [participacionIds])
   const out = {}
   for (const v of rows) (out[v.participacion_id] ??= []).push({ ...v, views: n(v.views), likes: n(v.likes), comments: n(v.comments), shares: n(v.shares), saves: n(v.saves) })
@@ -287,11 +290,13 @@ const PUBLICAS = {
     if (password.length < 8) falla('La contraseña debe tener al menos 8 caracteres.')
     if (password.length > MAX_PASS) falla('La contraseña es demasiado larga.')
     if (!tiktok) falla('Escribe tu usuario de TikTok.')
+    const telefono = telefonoLimpio(d.telefono)
+    if (!telefonoValido(telefono)) falla('Escribe tu número de WhatsApp (ej: +56 9 1234 5678).')
     if (await uno(db, 'SELECT 1 FROM clip_cuentas WHERE email = $1', [email])) falla('Ya existe una cuenta con ese email. Inicia sesión.', 409)
     const inv = d.invite_token ? await uno(db, `SELECT id FROM clip_campanas WHERE invite_token = $1 AND estado <> 'borrador'`, [texto(d.invite_token, 64)]) : null
     const cuenta = await uno(db, `INSERT INTO clip_cuentas (nombre, email, pass_hash, tiktok_usuario, telefono, invitado_por, created_at)
       VALUES ($1,$2,$3,$4,$5,$6,$7) RETURNING id, sesion_version`,
-      [nombre, email, await hashPassword(password), tiktok, texto(d.telefono, 30).replace(/[^\d+ ()-]/g, ''), inv?.id || null, ctx.ahora.toISOString()])
+      [nombre, email, await hashPassword(password), tiktok, telefono, inv?.id || null, ctx.ahora.toISOString()])
     await anotarIntento(db, porIp, ctx.ahora)
     let postulacion = null
     if (inv) {
@@ -357,7 +362,7 @@ const CLIPERO = {
         const { clipero, ...p } = armarParticipacion(r, ahora, aj.retencion_pct)
         return { ...p, lista_videos: vids[r.id] || [] }
       }),
-      boleta: { razon_social: aj.razon_social, rut: aj.rut, giro: aj.giro, direccion: aj.direccion, email: aj.email_boletas, retencion_pct: aj.retencion_pct },
+      boleta: { razon_social: aj.razon_social, rut: aj.rut, giro: aj.giro, direccion: aj.direccion, email: aj.email_boletas, whatsapp: aj.whatsapp_boletas, retencion_pct: aj.retencion_pct },
     }
   },
 
@@ -397,8 +402,9 @@ const CLIPERO = {
         invalidos.push(links[i]); continue
       }
       const { handle, video_id } = parseVideo(url)
-      if (vistos.has(video_id) || await uno(db, 'SELECT 1 FROM clip_videos WHERE video_id = $1', [video_id])) {
-        if (d.uno) falla('Ese video ya fue subido.', 409)
+      const previo = vistos.has(video_id) ? {} : await uno(db, 'SELECT estado, motivo_rechazo FROM clip_videos WHERE video_id = $1', [video_id])
+      if (previo) {
+        if (d.uno) falla(previo.estado === 'rechazado' ? `Ese video fue rechazado: ${previo.motivo_rechazo}` : 'Ese video ya fue subido.', 409)
         repetidos.push(links[i]); continue
       }
       vistos.add(video_id)
@@ -417,10 +423,11 @@ const CLIPERO = {
 
   // Solo antes de lograr la meta (p. ej. un link equivocado). Después, borrar es incumplimiento.
   async quitar_video(db, d, { sesion, tc }) {
-    const v = await uno(db, `SELECT v.id, p.estado, p.campana_id FROM clip_videos v JOIN clip_participaciones p ON p.id = v.participacion_id
+    const v = await uno(db, `SELECT v.id, v.estado AS video_estado, p.estado, p.campana_id FROM clip_videos v JOIN clip_participaciones p ON p.id = v.participacion_id
       WHERE v.id = $1 AND p.cuenta_id = $2`, [uuid(d.video_id, 'Video'), sesion.cuenta.id])
     if (!v) falla('No encontramos ese video.', 404)
     if (v.estado !== 'activa') falla('Después de lograr la meta no se pueden quitar videos.')
+    if (v.video_estado === 'rechazado') falla('Este video fue rechazado por la agencia y queda en tu lista para que veas el motivo.')
     await db.query('DELETE FROM clip_videos WHERE id = $1', [v.id])
     await enviarLinksATokchart(db, tc, v.campana_id)
     return { ok: true }
@@ -431,7 +438,8 @@ const CLIPERO = {
     const vals = campos.map(k => texto(d[k], 120))
     if (!vals[0]) falla('El nombre no puede quedar vacío.')
     vals[1] = usuarioTikTok(vals[1])
-    vals[2] = vals[2].replace(/[^\d+ ()-]/g, '')
+    vals[2] = telefonoLimpio(vals[2])
+    if (!telefonoValido(vals[2])) falla('Tu número de WhatsApp es obligatorio (ej: +56 9 1234 5678).')
     vals[3] = vals[3].replace(/[^\dkK.-]/g, '')
     vals[6] = vals[6].replace(/[^\d-]/g, '')
     await db.query(`UPDATE clip_cuentas SET ${campos.map((k, i) => `${k} = $${i + 2}`).join(', ')} WHERE id = $1`, [sesion.cuenta.id, ...vals])
@@ -600,10 +608,36 @@ const ADMIN = {
     return { ok: true }
   },
 
-  async restaurar_video(db, d, { ahora }) {
-    const v = await uno(db, `UPDATE clip_videos SET estado = 'ok', eliminado_at = NULL WHERE id = $1 RETURNING participacion_id`, [uuid(d.video_id, 'Video')])
-    if (v) await evaluarMeta(db, v.participacion_id, ahora)
+  // Restaurar sirve para un video marcado como borrado y también para deshacer un rechazo
+  async restaurar_video(db, d, { ahora, tc }) {
+    const v = await uno(db, `UPDATE clip_videos SET estado = 'ok', eliminado_at = NULL, motivo_rechazo = '', rechazado_at = NULL WHERE id = $1
+      RETURNING participacion_id, (SELECT campana_id FROM clip_participaciones WHERE id = participacion_id) AS campana_id`, [uuid(d.video_id, 'Video')])
+    if (v) { await enviarLinksATokchart(db, tc, v.campana_id); await evaluarMeta(db, v.participacion_id, ahora) }
     return { ok: true }
+  },
+
+  // Rechazar: deja de sumar views, sale del reporte de Tokchart y el clipero ve el link con el motivo.
+  async rechazar_video(db, d, { ahora, tc }) {
+    const motivo = texto(d.motivo, 300)
+    if (!motivo) falla('Escribe el motivo del rechazo (lo ve el clipero).')
+    const v = await uno(db, `SELECT v.id, v.url, v.estado AS video_estado, v.participacion_id, p.cuenta_id, p.campana_id, p.estado, p.meta_views, c.nombre
+      FROM clip_videos v JOIN clip_participaciones p ON p.id = v.participacion_id JOIN clip_campanas c ON c.id = p.campana_id WHERE v.id = $1`, [uuid(d.video_id, 'Video')])
+    if (!v) falla('No encontramos ese video.', 404)
+    if (v.video_estado === 'rechazado') falla('Ese video ya está rechazado.')
+    await db.query(`UPDATE clip_videos SET estado = 'rechazado', motivo_rechazo = $2, rechazado_at = $3 WHERE id = $1`, [v.id, motivo, ahora.toISOString()])
+    await enviarLinksATokchart(db, tc, v.campana_id)
+    // Si con esto ya no llega a la meta (y todavía no se le paga), vuelve a "trabajando"
+    let volvio = false
+    if (v.estado === 'meta_lograda') {
+      const { views } = await uno(db, `SELECT COALESCE(SUM(views), 0) AS views FROM clip_videos WHERE participacion_id = $1 AND estado = 'ok'`, [v.participacion_id])
+      if (n(views) < n(v.meta_views)) {
+        await db.query(`UPDATE clip_participaciones SET estado = 'activa', meta_lograda_at = NULL, pago_programado = NULL WHERE id = $1 AND estado = 'meta_lograda'`, [v.participacion_id])
+        volvio = true
+      }
+    }
+    await notificar(db, { cuenta_id: v.cuenta_id, participacion_id: v.participacion_id, tipo: 'video_rechazado', ahora,
+      texto: `Rechazamos uno de tus videos de "${v.nombre}": ${motivo}. Ese video no suma views.${volvio ? ' Con esto todavía no llegas a tu meta: sigue subiendo videos.' : ''}` })
+    return { ok: true, volvio_a_activa: volvio }
   },
 
   async sincronizar(db, d, { tc, ahora }) {
@@ -673,6 +707,7 @@ const ADMIN = {
 
   async admin_cliperos(db) {
     const rows = await q(db, `SELECT a.id, a.nombre, a.email, a.tiktok_usuario, a.telefono, a.rut, a.bloqueada, a.created_at, c.nombre AS invitado_por,
+        (a.rut <> '' AND a.banco <> '' AND a.numero_cuenta <> '' AND a.titular <> '') AS datos_pago_completos,
         (SELECT COUNT(*) FROM clip_participaciones p WHERE p.cuenta_id = a.id AND p.estado IN ${OCUPA}) AS campanas,
         (SELECT COUNT(*) FROM clip_participaciones p WHERE p.cuenta_id = a.id AND p.estado IN ('meta_lograda','pagada')) AS cumplidas,
         (SELECT COUNT(*) FROM clip_participaciones p WHERE p.cuenta_id = a.id AND p.estado = 'incumplida') AS incumplidas,
@@ -680,6 +715,21 @@ const ADMIN = {
         COALESCE((SELECT SUM(p.pago) FROM clip_participaciones p WHERE p.cuenta_id = a.id AND p.estado = 'pagada'), 0) AS pagado
       FROM clip_cuentas a LEFT JOIN clip_campanas c ON c.id = a.invitado_por ORDER BY a.created_at DESC`)
     return { cliperos: rows.map(r => ({ ...r, campanas: n(r.campanas), cumplidas: n(r.cumplidas), incumplidas: n(r.incumplidas), views: n(r.views), pagado: n(r.pagado) })) }
+  },
+
+  // Perfil completo de un clipero (pestaña Cliperos): sus datos, datos de pago y sus campañas
+  async admin_clipero(db, d) {
+    const a = await uno(db, `SELECT ${PERFIL}, bloqueada, (SELECT nombre FROM clip_campanas WHERE id = invitado_por) AS invitado_por FROM clip_cuentas WHERE id = $1`, [uuid(d.id, 'Clipero')])
+    if (!a) falla('No encontramos a ese clipero.', 404)
+    const campanas = await q(db, `SELECT p.id, p.estado, p.meta_views, p.pago, p.aceptada_at, p.pagado_at, p.motivo_incumplimiento, c.nombre,
+        COALESCE((SELECT SUM(v.views) FROM clip_videos v WHERE v.participacion_id = p.id AND v.estado = 'ok'), 0) AS views,
+        (SELECT COUNT(*) FROM clip_videos v WHERE v.participacion_id = p.id AND v.estado = 'ok') AS videos,
+        (SELECT COUNT(*) FROM clip_videos v WHERE v.participacion_id = p.id AND v.estado = 'rechazado') AS rechazados
+      FROM clip_participaciones p JOIN clip_campanas c ON c.id = p.campana_id WHERE p.cuenta_id = $1 ORDER BY p.solicitada_at DESC`, [a.id])
+    return {
+      clipero: { ...a, datos_pago_completos: !!(a.rut && a.banco && a.numero_cuenta && a.titular) },
+      campanas: campanas.map(c => ({ ...c, meta_views: n(c.meta_views), pago: n(c.pago), views: n(c.views), videos: n(c.videos), rechazados: n(c.rechazados) })),
+    }
   },
 
   async bloquear_clipero(db, d) {
@@ -702,8 +752,8 @@ const ADMIN = {
   async guardar_ajustes(db, d) {
     const ret = Number(String(d.retencion_pct ?? '').replace(',', '.'))
     if (!Number.isFinite(ret) || ret < 0 || ret >= 100) falla('La retención debe ser un porcentaje entre 0 y 99.')
-    await db.query(`UPDATE clip_ajustes SET razon_social=$1, rut=$2, giro=$3, direccion=$4, email_boletas=$5, retencion_pct=$6, updated_at=now() WHERE id = 1`,
-      [texto(d.razon_social, 200), texto(d.rut, 20), texto(d.giro, 200), texto(d.direccion, 300), texto(d.email_boletas, 200), ret])
+    await db.query(`UPDATE clip_ajustes SET razon_social=$1, rut=$2, giro=$3, direccion=$4, email_boletas=$5, whatsapp_boletas=$6, retencion_pct=$7, updated_at=now() WHERE id = 1`,
+      [texto(d.razon_social, 200), texto(d.rut, 20), texto(d.giro, 200), texto(d.direccion, 300), texto(d.email_boletas, 200), telefonoLimpio(d.whatsapp_boletas), ret])
     return { ok: true }
   },
 

@@ -260,6 +260,7 @@ function FilaClipero({ p, tokchart, refrescar }) {
             <Badge estado={p.estado} />
             {p.inactivo && <span className="badge naranjo">{p.dias_sin_publicar} días sin publicar</span>}
             {p.videos_eliminados > 0 && <span className="badge rojo">{p.videos_eliminados} video{p.videos_eliminados > 1 ? 's' : ''} borrado{p.videos_eliminados > 1 ? 's' : ''}</span>}
+            {p.videos_rechazados > 0 && <span className="badge gris">{p.videos_rechazados} rechazado{p.videos_rechazados > 1 ? 's' : ''}</span>}
           </div>
           <div className="muted" style={{ fontSize: 12, marginTop: 3 }}>
             {p.estado === 'activa' && <>Quedan {p.dias_restantes} días (hasta el {fecha(p.vence_at)}) · </>}
@@ -295,21 +296,44 @@ function FilaClipero({ p, tokchart, refrescar }) {
   )
 }
 
+const MOTIVOS_RECHAZO = ['No usa el audio de la campaña', 'No cumple los requisitos de la campaña', 'Video repetido o reciclado de otra campaña', 'Contenido no apto para la marca']
+
 function FilaVideo({ v, tokchart, refrescar }) {
   const [views, setViews] = useState(String(v.views))
+  const [rechazo, setRechazo] = useState(null)
   const cambio = String(v.views) !== views
+  const otro = rechazo !== null && !MOTIVOS_RECHAZO.includes(rechazo)
   return (
     <div className="video-row envuelve">
-      <a href={v.url} target="_blank" rel="noreferrer">{v.url.replace('https://www.tiktok.com/', '')}</a>
+      <a href={v.url} target="_blank" rel="noreferrer" style={v.estado === 'rechazado' ? { textDecoration: 'line-through', color: 'var(--ink-faint)' } : undefined}>{v.url.replace('https://www.tiktok.com/', '')}</a>
       <span className="muted" style={{ fontSize: 11.5 }}>{fecha(v.created_at)}</span>
-      {v.estado === 'eliminado' ? <>
+      {v.estado === 'rechazado' ? <>
+        <span className="badge rojo" title={v.motivo_rechazo}>Rechazado: {v.motivo_rechazo}</span>
+        <Accion className="btn-ghost btn-sm" ok="Rechazo deshecho" confirmar="¿Deshacer el rechazo? El video vuelve a sumar views y a Tokchart." hacer={async () => { await admin('restaurar_video', { video_id: v.id }); refrescar() }}>Deshacer</Accion>
+      </> : v.estado === 'eliminado' ? <>
         <span className="badge rojo">Borrado {fecha(v.eliminado_at)}</span>
         <Accion className="btn-ghost btn-sm" ok="Video restaurado" hacer={async () => { await admin('restaurar_video', { video_id: v.id }); refrescar() }}>Restaurar</Accion>
       </> : <>
         <input className="input num" style={{ width: 110, padding: '5px 9px' }} inputMode="numeric" value={views} onChange={e => setViews(e.target.value.replace(/\D/g, ''))} title={tokchart ? 'Tokchart las actualiza solo; puedes corregirlas a mano' : 'Views del video'} />
         {cambio && <Accion className="btn-red btn-sm" ok="Views guardadas" hacer={async () => { await admin('set_views', { video_id: v.id, views }); refrescar() }}>Guardar</Accion>}
-        <Accion className="btn-icon btn-icon-danger" title="Marcar como borrado" confirmar="¿Marcar este video como borrado? Deja de sumar views y se avisa al clipero." hacer={async () => { await admin('marcar_video_eliminado', { video_id: v.id }); refrescar() }}>✕</Accion>
+        <button className="btn-ghost btn-sm" onClick={() => setRechazo(MOTIVOS_RECHAZO[0])}>Rechazar</button>
+        <Accion className="btn-icon btn-icon-danger" title="Marcar como borrado (el clipero lo borró de TikTok)" confirmar="¿Marcar este video como borrado? Deja de sumar views y se avisa al clipero." hacer={async () => { await admin('marcar_video_eliminado', { video_id: v.id }); refrescar() }}>✕</Accion>
       </>}
+
+      <Modal open={rechazo !== null} onClose={() => setRechazo(null)} title="Rechazar video">
+        <div className="aviso gris" style={{ marginBottom: 14 }}>Deja de sumar views y se saca del reporte de Tokchart. El clipero sigue viendo el link con el motivo y recibe un aviso.</div>
+        <Campo label="Motivo (lo ve el clipero)">
+          <select className="input" value={otro ? 'otro' : rechazo || ''} onChange={e => setRechazo(e.target.value === 'otro' ? '' : e.target.value)}>
+            {MOTIVOS_RECHAZO.map(m => <option key={m}>{m}</option>)}<option value="otro">Otro…</option>
+          </select>
+        </Campo>
+        {otro && <Campo label="Escribe el motivo"><input className="input" maxLength={300} autoFocus value={rechazo} onChange={e => setRechazo(e.target.value)} /></Campo>}
+        <Accion className="btn-danger" disabled={!rechazo?.trim()} ok="Video rechazado" hacer={async () => {
+          const r = await admin('rechazar_video', { video_id: v.id, motivo: rechazo })
+          setRechazo(null); refrescar()
+          if (r.volvio_a_activa) toast('Con este rechazo ya no llega a la meta: volvió a "trabajando" y se canceló el pago programado.')
+        }}>Rechazar video</Accion>
+      </Modal>
     </div>
   )
 }
@@ -484,6 +508,7 @@ function PagosAdmin() {
                   </div>
                 </div>
                 <div className="entre envuelve" style={{ marginTop: 10 }}>
+                  <CopiarDatosPago c={p.clipero} monto={p.pago} />
                   {p.boleta_numero
                     ? <span className="badge verde">Boleta N° {p.boleta_numero}{p.boleta_url && <> · <a className="link" href={p.boleta_url} target="_blank" rel="noreferrer">ver</a></>}</span>
                     : <span className="badge naranjo">Falta la boleta</span>}
@@ -510,8 +535,92 @@ function PagosAdmin() {
 }
 
 // ───── Cliperos ─────
+// Datos de pago listos para pegar en el banco
+function textoDatosPago(c, monto) {
+  return [
+    `Nombre: ${c.titular || c.nombre}`,
+    `RUT: ${c.rut || '—'}`,
+    `Banco: ${c.banco || '—'}`,
+    `Tipo de cuenta: ${c.tipo_cuenta || '—'}`,
+    `N° de cuenta: ${c.numero_cuenta || '—'}`,
+    `Email: ${c.email || '—'}`,
+    monto != null ? `Monto: ${clp(monto)}` : null,
+  ].filter(Boolean).join('\n')
+}
+
+async function copiar(texto, ok = 'Datos copiados') {
+  try { await navigator.clipboard.writeText(texto); toast(ok) }
+  catch { window.prompt('Copia los datos:', texto) }
+}
+
+function CopiarDatosPago({ c, monto, className = 'btn-ghost btn-sm' }) {
+  const completos = !!(c.rut && c.banco && c.numero_cuenta && c.titular)
+  return <button className={className} disabled={!completos} title={completos ? 'Copia nombre, RUT, banco, tipo y número de cuenta y email' : 'Todavía no completa sus datos de pago'}
+    onClick={() => copiar(textoDatosPago(c, monto), 'Datos de pago copiados')}>⧉ Copiar datos de pago</button>
+}
+
+function PerfilClipero({ id, onClose }) {
+  const { cargando, datos, error, recargar } = useCarga(() => id ? admin('admin_clipero', { id }) : Promise.resolve(null), [id])
+  const c = datos?.clipero?.id === id ? datos.clipero : null // nunca mostrar los datos de otro clipero mientras carga
+  const Dato = ({ label, valor, copiable }) => (
+    <div style={{ minWidth: 0 }}>
+      <div className="muted" style={{ fontSize: 10.5, textTransform: 'uppercase', letterSpacing: '.08em' }}>{label}</div>
+      <div className="fila" style={{ gap: 6, fontSize: 14, minWidth: 0 }}>
+        <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', color: valor ? undefined : 'var(--ink-faint)' }}>{valor || '—'}</span>
+        {copiable && valor && <button className="link" style={{ fontSize: 12 }} onClick={() => copiar(String(valor), `${label} copiado`)} title={`Copiar ${label.toLowerCase()}`}>⧉</button>}
+      </div>
+    </div>
+  )
+  return (
+    <Modal open={!!id} onClose={onClose} title={c ? c.nombre : 'Perfil del clipero'}>
+      {!c && !error && <Cargando />}
+      {error && <Fallo error={error} reintentar={recargar} />}
+      {c && <div style={{ display: 'grid', gap: 16 }}>
+        <div className="fila envuelve" style={{ gap: 8 }}>
+          <a className="link" href={`https://www.tiktok.com/@${c.tiktok_usuario}`} target="_blank" rel="noreferrer">@{c.tiktok_usuario} ↗</a>
+          {c.bloqueada && <span className="badge rojo">Bloqueado</span>}
+          <span className="muted" style={{ fontSize: 12 }}>Se registró el {fecha(c.created_at)}{c.invitado_por && ` · llegó por ${c.invitado_por}`}</span>
+        </div>
+        <div>
+          <div className="seccion" style={{ marginTop: 0 }}>Contacto</div>
+          <div className="form-row-2" style={{ gap: 12 }}>
+            <Dato label="Email" valor={c.email} copiable />
+            <Dato label="WhatsApp" valor={c.telefono} copiable />
+          </div>
+          {c.telefono && <a className="link" style={{ fontSize: 13, display: 'inline-block', marginTop: 8 }} href={`https://wa.me/${c.telefono.replace(/\D/g, '')}`} target="_blank" rel="noreferrer">Escribirle por WhatsApp ↗</a>}
+        </div>
+        <div>
+          <div className="seccion entre" style={{ marginTop: 0 }}>
+            <span>Datos de pago</span>
+            {c.datos_pago_completos ? <span className="badge verde">Completos</span> : <span className="badge naranjo">Incompletos</span>}
+          </div>
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(160px, 1fr))', gap: 12 }}>
+            <Dato label="Titular" valor={c.titular} copiable /><Dato label="RUT" valor={c.rut} copiable />
+            <Dato label="Banco" valor={c.banco} /><Dato label="Tipo de cuenta" valor={c.tipo_cuenta} />
+            <Dato label="N° de cuenta" valor={c.numero_cuenta} copiable />
+          </div>
+          <div style={{ marginTop: 12 }}><CopiarDatosPago c={c} className="btn-red" /></div>
+        </div>
+        <div>
+          <div className="seccion" style={{ marginTop: 0 }}>Campañas ({datos.campanas.length})</div>
+          {!datos.campanas.length && <div className="muted" style={{ fontSize: 13 }}>Todavía no postula a ninguna.</div>}
+          {datos.campanas.map(p => (
+            <div key={p.id} className="video-row envuelve">
+              <span style={{ flex: 1, minWidth: 160 }}>{p.nombre}</span>
+              <Badge estado={p.estado} />
+              {p.meta_views ? <span className="num muted" style={{ fontSize: 12 }}>{compacto(p.views)} / {compacto(p.meta_views)} · {p.videos} videos{p.rechazados ? ` · ${p.rechazados} rechazados` : ''}</span> : null}
+              {p.pago ? <b className="num" style={{ fontSize: 13 }}>{clp(p.pago)}</b> : null}
+            </div>
+          ))}
+        </div>
+      </div>}
+    </Modal>
+  )
+}
+
 function CliperosAdmin() {
   const { cargando, datos, error, recargar } = useCarga(() => admin('admin_cliperos'))
+  const [verId, setVerId] = useState(null)
   if (cargando && !datos) return <Cargando />
   if (error) return <Fallo error={error} reintentar={recargar} />
   return (
@@ -524,17 +633,19 @@ function CliperosAdmin() {
           <tbody>
             {datos.cliperos.map(c => (
               <tr key={c.id} style={{ opacity: c.bloqueada ? .5 : 1 }}>
-                <td className="td"><b>{c.nombre}</b> <a className="link" href={`https://www.tiktok.com/@${c.tiktok_usuario}`} target="_blank" rel="noreferrer">@{c.tiktok_usuario}</a>
+                <td className="td"><button className="link" style={{ color: 'var(--ink)', fontWeight: 600 }} onClick={() => setVerId(c.id)}>{c.nombre}</button> <a className="link" href={`https://www.tiktok.com/@${c.tiktok_usuario}`} target="_blank" rel="noreferrer">@{c.tiktok_usuario}</a>
+                  {c.datos_pago_completos ? <span className="badge verde" style={{ marginLeft: 6 }}>Datos de pago ✓</span> : null}
                   <div className="muted" style={{ fontSize: 11.5 }}>{c.email}{c.telefono && ` · ${c.telefono}`}{c.invitado_por && ` · llegó por ${c.invitado_por}`}</div></td>
                 <td className="td num">{c.campanas}</td><td className="td num">{c.cumplidas}</td>
                 <td className="td num" style={{ color: c.incumplidas ? '#B02A30' : undefined }}>{c.incumplidas}</td>
                 <td className="td num">{compacto(c.views)}</td><td className="td num">{clp(c.pagado)}</td>
-                <td className="td"><Accion className="btn-ghost btn-sm" confirmar={c.bloqueada ? null : `¿Bloquear a ${c.nombre}? No podrá entrar.`} ok={c.bloqueada ? 'Desbloqueado' : 'Bloqueado'} hacer={async () => { await admin('bloquear_clipero', { id: c.id, bloquear: !c.bloqueada }); recargar(true) }}>{c.bloqueada ? 'Desbloquear' : 'Bloquear'}</Accion></td>
+                <td className="td"><div className="fila" style={{ gap: 6, justifyContent: 'flex-end' }}><button className="btn-ghost btn-sm" onClick={() => setVerId(c.id)}>Ver perfil</button><Accion className="btn-ghost btn-sm" confirmar={c.bloqueada ? null : `¿Bloquear a ${c.nombre}? No podrá entrar.`} ok={c.bloqueada ? 'Desbloqueado' : 'Bloqueado'} hacer={async () => { await admin('bloquear_clipero', { id: c.id, bloquear: !c.bloqueada }); recargar(true) }}>{c.bloqueada ? 'Desbloquear' : 'Bloquear'}</Accion></div></td>
               </tr>
             ))}
           </tbody>
         </table>
       </div>}
+      <PerfilClipero id={verId} onClose={() => setVerId(null)} />
     </>
   )
 }
@@ -560,7 +671,10 @@ function AjustesAdmin() {
         </div>
         <Campo label="Giro"><input className="input" value={f.giro} onChange={set('giro')} /></Campo>
         <Campo label="Dirección"><input className="input" value={f.direccion} onChange={set('direccion')} /></Campo>
-        <Campo label="Email para recibir boletas"><input className="input" type="email" value={f.email_boletas} onChange={set('email_boletas')} /></Campo>
+        <div className="form-row-2">
+          <Campo label="Email para recibir boletas"><input className="input" type="email" value={f.email_boletas} onChange={set('email_boletas')} /></Campo>
+          <Campo label="WhatsApp para recibir boletas"><input className="input" type="tel" placeholder="+56 9…" value={f.whatsapp_boletas || ''} onChange={set('whatsapp_boletas')} /></Campo>
+        </div>
         <Accion className="btn-red" ok="Ajustes guardados" hacer={() => admin('guardar_ajustes', f)}>Guardar</Accion>
       </div>
       <Seguridad />

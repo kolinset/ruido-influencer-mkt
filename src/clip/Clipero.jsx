@@ -192,13 +192,14 @@ function TarjetaTrabajo({ p, boleta, perfil, recargar }) {
           <button className="link" style={{ fontSize: 12.5 }} onClick={() => setVerVideos(!verVideos)}>{verVideos ? 'Ocultar' : 'Ver'} mis videos ({p.lista_videos.length})</button>
           {verVideos && <div style={{ marginTop: 6 }}>
             {p.lista_videos.map(v => (
-              <div key={v.id} className="video-row">
-                <a href={v.url} target="_blank" rel="noreferrer">{v.url.replace('https://www.tiktok.com/', '')}</a>
-                {v.estado === 'eliminado' ? <span className="badge rojo">No disponible</span> : <>
+              <div key={v.id} className="video-row envuelve">
+                <a href={v.url} target="_blank" rel="noreferrer" style={v.estado === 'rechazado' ? { textDecoration: 'line-through', color: 'var(--ink-faint)' } : undefined}>{v.url.replace('https://www.tiktok.com/', '')}</a>
+                {v.estado === 'rechazado' ? <span className="badge rojo">Rechazado</span> : v.estado === 'eliminado' ? <span className="badge rojo">No disponible</span> : <>
                   {(v.likes > 0 || v.comments > 0) && <span className="muted num" style={{ fontSize: 11.5 }}>♥ {compacto(v.likes)} · 💬 {compacto(v.comments)}</span>}
                   <span className="num" style={{ fontWeight: 500 }}>{num(v.views)}</span>
                 </>}
-                {p.estado === 'activa' && <Accion className="btn-icon btn-icon-danger" title="Quitar (solo antes de la meta)" confirmar="¿Quitar este video de la campaña? Dejará de sumar views." hacer={async () => { await llamar('quitar_video', { video_id: v.id }); recargar() }}>✕</Accion>}
+                {v.estado === 'rechazado' && <div className="aviso rojo" style={{ flexBasis: '100%', padding: '7px 11px', fontSize: 12.5 }}>Motivo: {v.motivo_rechazo}. Este video no suma views.</div>}
+                {p.estado === 'activa' && v.estado !== 'rechazado' && <Accion className="btn-icon btn-icon-danger" title="Quitar (solo antes de la meta)" confirmar="¿Quitar este video de la campaña? Dejará de sumar views." hacer={async () => { await llamar('quitar_video', { video_id: v.id }); recargar() }}>✕</Accion>}
               </div>
             ))}
           </div>}
@@ -221,8 +222,17 @@ function PanelBoleta({ p, boleta, perfil, recargar }) {
           <b>{boleta.razon_social || 'Kolinset'}</b>{boleta.rut && <> · RUT {boleta.rut}</>}<br />
           {boleta.giro && <>{boleta.giro}<br /></>}{boleta.direccion && <>{boleta.direccion}<br /></>}
           Monto bruto: <b>{clp(p.boleta_bruto)}</b> <span className="muted">(con la retención de {boleta.retencion_pct}% recibes {clp(p.pago)} líquido)</span>
-          {boleta.email && <><br />Envíala también a {boleta.email}</>}
         </div>
+        {(boleta.email || boleta.whatsapp) && (
+          <div className="aviso gris" style={{ marginTop: 12 }}>
+            <div style={{ fontWeight: 600, marginBottom: 4 }}>Envíanos la boleta</div>
+            <div style={{ display: 'grid', gap: 2 }}>
+              {boleta.email && <span>Por mail: <a className="link" href={`mailto:${boleta.email}?subject=${encodeURIComponent(`Boleta de honorarios · ${p.campana.nombre}`)}`}>{boleta.email}</a></span>}
+              {boleta.whatsapp && <span>Por WhatsApp: <a className="link" href={`https://wa.me/${boleta.whatsapp.replace(/\D/g, '')}?text=${encodeURIComponent(`Hola! Te envío mi boleta de honorarios de la campaña ${p.campana.nombre}.`)}`} target="_blank" rel="noreferrer">{boleta.whatsapp}</a></span>}
+            </div>
+            <div className="muted" style={{ fontSize: 12, marginTop: 4 }}>Y anota abajo el número de la boleta.</div>
+          </div>
+        )}
         {!datosOk && <div className="aviso naranjo" style={{ marginTop: 12 }}>Antes completa tus datos de pago en <button className="link" onClick={() => navegar('/clip/perfil')}>tu perfil</button>.</div>}
         <div className="form-row-2" style={{ marginTop: 12 }}>
           <Campo label="N° de boleta"><input className="input" value={numero} onChange={e => setNumero(e.target.value)} /></Campo>
@@ -330,7 +340,7 @@ function Avisos({ onLeidas }) {
   useEffect(() => { if (datos?.notificaciones.some(n => !n.leida)) llamar('leer_notificaciones').then(onLeidas).catch(() => {}) }, [datos])
   if (cargando && !datos) return <Cargando />
   if (error) return <Fallo error={error} reintentar={recargar} />
-  const ICONO = { aceptado: '🎉', meta: '🏁', pago: '💸', inactividad: '⚠︎', incumplimiento: '⛔', video_eliminado: '⚠︎', rechazo: '·' }
+  const ICONO = { aceptado: '🎉', meta: '🏁', pago: '💸', inactividad: '⚠︎', incumplimiento: '⛔', video_eliminado: '⚠︎', video_rechazado: '✕', rechazo: '·' }
   return (
     <>
       <h1 style={{ marginBottom: 16 }}>Avisos</h1>
