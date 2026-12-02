@@ -548,6 +548,18 @@ const ADMIN = {
     return { ok: true }
   },
 
+  // Borra la campaña con sus postulaciones, videos y avisos. No se puede si hay cliperos esperando su pago.
+  async borrar_campana(db, d) {
+    const id = uuid(d.id, 'Campaña')
+    const c = await uno(db, `SELECT c.id, (SELECT COUNT(*) FROM clip_participaciones p WHERE p.campana_id = c.id AND p.estado = 'meta_lograda') AS por_pagar
+      FROM clip_campanas c WHERE c.id = $1`, [id])
+    if (!c) falla('No encontramos esa campaña.', 404)
+    const porPagar = n(c.por_pagar)
+    if (porPagar) falla(`Esta campaña tiene ${porPagar} pago${porPagar > 1 ? 's' : ''} pendiente${porPagar > 1 ? 's' : ''}. Márcalo${porPagar > 1 ? 's' : ''} como pagado${porPagar > 1 ? 's' : ''} (o saca a esos cliperos) antes de borrarla.`)
+    await db.query('DELETE FROM clip_campanas WHERE id = $1', [id])
+    return { ok: true }
+  },
+
   async nueva_invitacion(db, d) {
     const r = await uno(db, 'UPDATE clip_campanas SET invite_token = $2 WHERE id = $1 RETURNING invite_token', [uuid(d.id, 'Campaña'), nuevoTokenInvitacion()])
     return { invite_token: r?.invite_token }
