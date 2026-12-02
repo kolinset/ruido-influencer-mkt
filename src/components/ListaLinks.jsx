@@ -1,3 +1,4 @@
+import { LinkPerfil, BotonVideo } from './Perfil'
 // Lista de videos (solo lectura) para la propuesta y el portal del cliente: Clipping y Nano Blast.
 export default function ListaLinks({ links, isMobile }) {
   if (!links?.length) return null
@@ -17,9 +18,10 @@ export default function ListaLinks({ links, isMobile }) {
             {links.map((l, i) => (
               <tr key={i} style={{ borderBottom: i < links.length - 1 ? '0.5px solid #F0F0EE' : 'none' }}>
                 <td style={{ padding: isMobile ? '10px 14px' : '11px 18px', width: 48, fontSize: 12, color: '#AAA' }}>{i + 1}</td>
-                <td style={{ padding: isMobile ? '10px 8px' : '11px 8px', fontSize: 13, fontWeight: 500 }}>{l.handle ? '@' + l.handle : '—'}</td>
+                <td style={{ padding: isMobile ? '10px 8px' : '11px 8px', fontSize: 13, fontWeight: 500, maxWidth: 0, width: '100%', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{l.handle ? <LinkPerfil plat="tiktok" usuario={l.handle} style={{ display: 'inline-block', padding: '10px 0', margin: '-10px 0' }} /> : '—'}</td>
                 <td style={{ padding: isMobile ? '10px 14px' : '11px 18px', textAlign: 'right' }}>
-                  <a href={l.url || l.link_original} target="_blank" rel="noopener noreferrer" style={{ fontSize: 13, color: '#C4501A', textDecoration: 'none', fontWeight: 500 }}>Ver video ↗</a>
+                  {isMobile ? <BotonVideo href={l.url || l.link_original}>Video ↗</BotonVideo>
+                    : <a href={l.url || l.link_original} target="_blank" rel="noopener noreferrer" style={{ fontSize: 13, color: '#C4501A', textDecoration: 'none', fontWeight: 500, whiteSpace: 'nowrap' }}>Ver video ↗</a>}
                 </td>
               </tr>
             ))}

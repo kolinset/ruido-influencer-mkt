@@ -24,6 +24,7 @@ import VistaSocialBoost from './VistaSocialBoost'
 import Logo from './Logo'
 import ListaLinks from './ListaLinks'
 import MetricasCampana from './MetricasCampana'
+import { PerfilChip, BotonVideo, urlPerfil } from './Perfil'
 import { parseTikTok } from '../lib/links'
 
 const ESTADO_CAMP_COLORS = {
@@ -494,9 +495,6 @@ export default function VistaClienteDashboard({ token }) {
                       <Avatar nombre={inf.nombre} index={i} size={34} />
                       <div style={{ flex: 1, minWidth: 0 }}>
                         <div style={{ fontWeight: 500, fontSize: 14, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{inf.nombre}</div>
-                        <div style={{ fontSize: 11.5, color: '#AAA', marginTop: 1, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                          {[showTT && inf.tt_usuario && `${inf.tt_usuario}${inf.tt_seguidores > 0 ? ' · ' + fmtSeg(inf.tt_seguidores) : ''}`, showIG && !showTT && inf.ig_usuario && `${inf.ig_usuario}${inf.ig_seguidores > 0 ? ' · ' + fmtSeg(inf.ig_seguidores) : ''}`].filter(Boolean).join('  ')}
-                        </div>
                       </div>
                       {v != null && (
                         <div style={{ textAlign: 'right', flexShrink: 0 }}>
@@ -505,13 +503,19 @@ export default function VistaClienteDashboard({ token }) {
                         </div>
                       )}
                     </div>
+                    {((showTT && inf.tt_usuario) || (showIG && inf.ig_usuario)) && (
+                      <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginTop: 10 }}>
+                        {showTT && <PerfilChip plat="tiktok" usuario={inf.tt_usuario} link={inf.tt_link} seguidores={inf.tt_seguidores} fmtSeg={fmtSeg} />}
+                        {showIG && <PerfilChip plat="instagram" usuario={inf.ig_usuario} link={inf.ig_link} seguidores={inf.ig_seguidores} fmtSeg={fmtSeg} />}
+                      </div>
+                    )}
                     {(tipos.length > 0 || inf.video_link_tt || inf.video_link_ig || (inf.boostcode && inf.boostcode.trim())) && (
                       <div style={{ display: 'flex', alignItems: 'center', gap: 6, marginTop: 10, flexWrap: 'wrap' }}>
                         {tipos.slice(0, 3).map(t => { const c = TIPO_COLORS[t] || TIPO_COLORS['Otros']; return <span key={t} style={{ background: c.bg, color: c.color, padding: '2px 8px', borderRadius: 20, fontSize: 10.5 }}>{t}</span> })}
                         {inf.boostcode && inf.boostcode.trim() && <span style={{ fontFamily: 'monospace', fontSize: 11.5, fontWeight: 600, background: '#F7F7F5', border: '0.5px solid #E5E5E2', padding: '2px 8px', borderRadius: 6 }}>{inf.boostcode}</span>}
-                        <div style={{ marginLeft: 'auto', display: 'flex', gap: 12 }}>
-                          {showTT && inf.video_link_tt && <a href={inf.video_link_tt} target="_blank" rel="noopener noreferrer" style={{ fontSize: 13, color: '#C4501A', textDecoration: 'none', fontWeight: 500 }}>Video ↗</a>}
-                          {showIG && inf.video_link_ig && <a href={inf.video_link_ig} target="_blank" rel="noopener noreferrer" style={{ fontSize: 13, color: '#C4501A', textDecoration: 'none', fontWeight: 500 }}>Post IG ↗</a>}
+                        <div style={{ marginLeft: 'auto', display: 'flex', gap: 8 }}>
+                          {showTT && inf.video_link_tt && <BotonVideo href={inf.video_link_tt}>Video ↗</BotonVideo>}
+                          {showIG && inf.video_link_ig && <BotonVideo href={inf.video_link_ig}>Post IG ↗</BotonVideo>}
                         </div>
                       </div>
                     )}
@@ -557,7 +561,7 @@ export default function VistaClienteDashboard({ token }) {
                           </td>
                           {showIG && (
                             <td style={{ padding: tdPad, verticalAlign: 'middle' }}>
-                              <ProfileLink username={inf.ig_usuario} link={inf.ig_link} />
+                              <ProfileLink username={inf.ig_usuario} link={urlPerfil('instagram', inf.ig_usuario, inf.ig_link)} />
                               {inf.ig_seguidores > 0 && (
                                 <div style={{ fontSize: 11, color: '#AAA', marginTop: 2 }}>
                                   {fmtSeg(inf.ig_seguidores)}
@@ -568,7 +572,7 @@ export default function VistaClienteDashboard({ token }) {
                           )}
                           {showTT && (
                             <td style={{ padding: tdPad, verticalAlign: 'middle' }}>
-                              <ProfileLink username={inf.tt_usuario} link={inf.tt_link} />
+                              <ProfileLink username={inf.tt_usuario} link={urlPerfil('tiktok', inf.tt_usuario, inf.tt_link)} />
                               {inf.tt_seguidores > 0 && (
                                 <div style={{ fontSize: 11, color: '#AAA', marginTop: 2 }}>
                                   {fmtSeg(inf.tt_seguidores)}
