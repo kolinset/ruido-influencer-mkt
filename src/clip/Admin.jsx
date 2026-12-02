@@ -143,6 +143,21 @@ function FormCampana({ abierta, campana, onClose, onGuardada }) {
 }
 
 // ───── Detalle de una campaña ─────
+// Lo que se pierde al borrar, dicho antes de confirmar
+function textoBorrar(c, ps) {
+  const cliperos = ps.filter(p => !['solicitada', 'rechazada'].includes(p.estado)).length
+  const solicitudes = ps.filter(p => p.estado === 'solicitada').length
+  const videos = ps.reduce((s, p) => s + (p.lista_videos?.length || 0), 0)
+  const pagados = ps.filter(p => p.estado === 'pagada').length
+  const partes = [
+    cliperos && `${cliperos} clipero${cliperos > 1 ? 's' : ''} trabajando o que ya trabajaron`,
+    solicitudes && `${solicitudes} solicitud${solicitudes > 1 ? 'es' : ''} sin responder`,
+    videos && `${videos} video${videos > 1 ? 's' : ''}`,
+    pagados && `el registro de ${pagados} pago${pagados > 1 ? 's' : ''} ya hecho${pagados > 1 ? 's' : ''}`,
+  ].filter(Boolean)
+  return `¿Borrar la campaña ${c.nombre}?\n\n${partes.length ? `Se borra también: ${partes.join(', ')}.\n` : ''}Desaparece del feed y su link de invitación deja de funcionar. Esto no se puede deshacer.${c.reporte_url ? '\n\nEl reporte en Tokchart no se borra (bórralo allá si quieres).' : ''}`
+}
+
 function DetalleCampana({ id, onCambio }) {
   const { cargando, datos, error, recargar } = useCarga(() => admin('admin_campana', { id }), [id])
   const [editar, setEditar] = useState(null)
@@ -168,6 +183,8 @@ function DetalleCampana({ id, onCambio }) {
             {Object.entries(ESTADOS_CAMP).map(([k, [t]]) => <option key={k} value={k}>{t}</option>)}
           </select>
           <button className="btn-ghost" onClick={() => setEditar(c)}>Editar</button>
+          <Accion className="btn-ghost" style={{ color: '#B02A30' }} confirmar={textoBorrar(c, ps)} ok="Campaña borrada"
+            hacer={async () => { await admin('borrar_campana', { id }); onCambio(); navegar('/clipping') }}>Borrar</Accion>
         </div>
       </div>
 

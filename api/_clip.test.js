@@ -320,3 +320,26 @@ describe('rechazos, perfil del clipero y boleta', () => {
     expect((await como(token, 'mis_campanas')).boleta.whatsapp).toBe('+56 9 1111 2222')
   })
 })
+
+describe('borrar campañas', () => {
+  it('borra la campaña con sus postulaciones y videos; no deja si hay pagos pendientes; solo la agencia', async () => {
+    const { id } = await nuevaCampana()
+    const { token } = await registrar('borra@x.com', { invite_token: (await admin('admin_resumen')).campanas[0].invite_token })
+    const { participaciones: [p] } = await admin('admin_campana', { id })
+    await admin('responder_solicitud', { id: p.id, aceptar: true })
+    await como(token, 'agregar_video', { participacion_id: p.id, url: 'https://www.tiktok.com/@b/video/77' })
+    const [v] = (await admin('admin_campana', { id })).participaciones[0].lista_videos
+
+    await expect(como(token, 'borrar_campana', { id })).rejects.toThrow('Solo la agencia')
+    await admin('set_views', { video_id: v.id, views: 300000 }) // logra la meta → pago pendiente
+    await expect(admin('borrar_campana', { id })).rejects.toThrow('1 pago pendiente')
+
+    await db.query(`UPDATE clip_participaciones SET estado = 'pagada', pagado_at = now() WHERE id = $1`, [p.id])
+    await admin('borrar_campana', { id })
+    expect((await admin('admin_resumen')).campanas).toHaveLength(0)
+    expect((await db.query('SELECT count(*)::int AS n FROM clip_videos')).rows[0].n).toBe(0)
+    expect((await como(token, 'mis_campanas')).participaciones).toHaveLength(0)
+    expect((await admin('admin_cliperos')).cliperos).toHaveLength(1) // la cuenta del clipero sigue
+    await expect(admin('borrar_campana', { id })).rejects.toThrow('No encontramos')
+  })
+})
