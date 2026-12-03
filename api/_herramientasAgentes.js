@@ -12,7 +12,7 @@
 
 import { PRECIO_CLIPPING, VIEWS_CLIPPING, PRECIO_NANO_BLAST, PLAYLISTING, precioPlaylisting } from '../src/lib/precios.js'
 
-export const ESTADOS_INF = ['Contactado', 'Negociando', 'Confirmado', 'Brief enviado', 'Contenido recibido', 'Publicado']
+export const ESTADOS_INF = ['Contactado', 'Negociando', 'Confirmado', 'Brief enviado', 'Contenido recibido', 'Publicado', 'Proveedor', 'Reemplazar']
 export const TIPOS = ['Influencer MKT', 'Clipping', 'Nano Blast', 'Playlisting']
 const ESTADOS_ABIERTOS = ['Programada', 'Activa', 'Pausada']
 const MAX_LINKS = 200, MAX_CONVERTIR = 40
@@ -88,7 +88,7 @@ export const HERRAMIENTAS = [
       ['tipo', 'artista', 'cancion', 'cliente_id', 'motivo']) },
   { name: 'proponer_lista_influencers', description: 'PROPONE agregar influencers del roster a una campaña (la lista que revisa el cliente). Se agregan como "Contactado", costo 0, al aprobar.',
     inputSchema: S({ campana_id: { type: 'string' }, influencers: { type: 'array', minItems: 1, maxItems: 60, items: S({ influencer_id: { type: 'string' }, piezas: { type: 'integer', minimum: 1 }, nota: { type: 'string' } }, ['influencer_id']) }, motivo }, ['campana_id', 'influencers', 'motivo']) },
-  { name: 'proponer_actualizar_influencer', description: 'PROPONE actualizar a un influencer dentro de una campaña: estado (Contactado → Negociando → Confirmado → Brief enviado → Contenido recibido → Publicado), costo negociado, piezas, links de video (TikTok/Instagram) o una nota. Los links de TikTok móviles se convierten solos.',
+  { name: 'proponer_actualizar_influencer', description: 'PROPONE actualizar a un influencer dentro de una campaña: estado (Contactado → Negociando → Confirmado → Brief enviado → Contenido recibido → Publicado; además Proveedor = va por un proveedor, Reemplazar = hay que cambiarlo por otro), costo negociado, piezas, links de video (TikTok/Instagram) o una nota. Los links de TikTok móviles se convierten solos.',
     inputSchema: S({ campana_id: { type: 'string' }, influencer_id: { type: 'string' }, estado: { type: 'string', enum: ESTADOS_INF }, costo: { type: 'integer', minimum: 0 }, piezas: { type: 'integer', minimum: 1 }, video_link_tt: { type: 'string' }, video_link_ig: { type: 'string' }, nota: { type: 'string' }, motivo }, ['campana_id', 'influencer_id', 'motivo']) },
   { name: 'proponer_agregar_links', description: `PROPONE cargar links de TikTok a una campaña de Clipping o Nano Blast (por ejemplo los que manda la proveedora por WhatsApp). Pega el texto tal cual: se sacan los links, se convierten los móviles y se descartan repetidos. Máximo ${MAX_LINKS} links (y ${MAX_CONVERTIR} móviles) por propuesta.`,
     inputSchema: S({ campana_id: { type: 'string' }, texto: { type: 'string', description: 'Texto o lista con los links.' }, motivo }, ['campana_id', 'texto', 'motivo']) },

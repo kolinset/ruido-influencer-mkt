@@ -186,7 +186,7 @@ async function armarResumen(activadas = []) {
     }
     if (m?.errores && Object.keys(m.errores).length) alertas.push('no se pudo leer su reporte de Tokchart')
     const publicadosN = infs.filter(x => (x.video_link_tt || '').trim() || (x.video_link_ig || '').trim()).length
-    const pendientes = infs.filter(x => !(x.video_link_tt || '').trim() && !(x.video_link_ig || '').trim() && !['Contactado', 'Negociando'].includes(x.estado)).map(x => x.nombre).filter(Boolean)
+    const pendientes = infs.filter(x => !(x.video_link_tt || '').trim() && !(x.video_link_ig || '').trim() && !['Contactado', 'Negociando', 'Reemplazar'].includes(x.estado)).map(x => x.nombre).filter(Boolean)
     const posts = m?.disponible ? Object.values(m.plataformas).flatMap(p => p.posts || []) : []
     const pctUtil = Number(c.utilizable_pct) || 100
     const utilizable = c.es_legacy ? Number(c.budget) || 0 : Math.round((Number(c.budget_total) || 0) * pctUtil / 100)
