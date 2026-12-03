@@ -51,7 +51,7 @@ function getSize(n) {
   return SIZE_RANGES.find(r => n >= r.min && n < r.max) || SIZE_RANGES[0]
 }
 
-const ESTADOS_INF = ['Contactado', 'Negociando', 'Confirmado', 'Brief enviado', 'Contenido recibido', 'Publicado']
+const ESTADOS_INF = ['Contactado', 'Negociando', 'Confirmado', 'Brief enviado', 'Contenido recibido', 'Publicado', 'Proveedor', 'Reemplazar']
 
 const ESTADO_INF_COLORS = {
   Contactado:           { bg: '#F1EFE8', color: '#5F5E5A' },
@@ -60,6 +60,8 @@ const ESTADO_INF_COLORS = {
   'Brief enviado':      { bg: '#E6F1FB', color: '#0C447C' },
   'Contenido recibido': { bg: '#EEEDFE', color: '#3C3489' },
   Publicado:            { bg: '#EAF3DE', color: '#27500A' },
+  Proveedor:            { bg: '#FBEAF3', color: '#7A1F55' },
+  Reemplazar:           { bg: '#FCE8E6', color: '#A1261E' },
 }
 
 const ESTADO_CAMP_COLORS = {
