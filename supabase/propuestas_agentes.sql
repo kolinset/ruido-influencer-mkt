@@ -10,7 +10,7 @@ CREATE TABLE IF NOT EXISTS propuestas_agentes (
   id           uuid PRIMARY KEY DEFAULT gen_random_uuid(),
   created_at   timestamptz NOT NULL DEFAULT now(),
   agente       text NOT NULL,
-  tipo         text NOT NULL CHECK (tipo IN ('crear_campana', 'lista_influencers', 'actualizar_influencer', 'agregar_links', 'cambiar_estado', 'quitar_influencers', 'editar_campana')),
+  tipo         text NOT NULL CHECK (tipo IN ('crear_campana', 'lista_influencers', 'actualizar_influencer', 'agregar_links', 'cambiar_estado', 'quitar_influencers', 'editar_campana', 'quitar_boostcodes')),
   campaign_id  uuid REFERENCES campaigns(id) ON DELETE CASCADE, -- vacío en "crear_campana" hasta aprobarla
   resumen      text NOT NULL,
   motivo       text,

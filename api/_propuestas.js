@@ -96,6 +96,15 @@ async function aplicar(q, p, hoy) {
     return { mensaje: 'Campaña actualizada' }
   }
 
+  if (p.tipo === 'quitar_boostcodes') {
+    let n = 0
+    for (const i of d.influencers || []) {
+      const r = await q(`UPDATE campaign_influencers SET boostcode = NULL WHERE campaign_id = $1 AND influencer_id = $2 AND coalesce(trim(boostcode), '') <> '' RETURNING id`, [camp.id, i.influencer_id])
+      n += r.rows.length
+    }
+    return { mensaje: `${n} boostcode(s) borrados` }
+  }
+
   throw new Error(`Tipo de propuesta desconocido: ${p.tipo}`)
 }
 
