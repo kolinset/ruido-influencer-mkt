@@ -98,6 +98,8 @@ export const HERRAMIENTAS = [
     inputSchema: S({ campana_id: { type: 'string' }, influencer_ids: { type: 'array', minItems: 1, maxItems: 60, items: { type: 'string' } }, motivo }, ['campana_id', 'influencer_ids', 'motivo']) },
   { name: 'proponer_editar_campana', description: 'PROPONE editar datos de una campaña: budget (neto), brief, artista, canción, plataforma, fechas o quién lo pidió. Si cambias artista o canción, el nombre se rehace con el formato [Tipo] "Artista" - "Canción". Se aplica al aprobar.',
     inputSchema: S({ campana_id: { type: 'string' }, budget: { type: 'number', minimum: 1, description: 'Budget total neto (lo que cobra la agencia).' }, brief: { type: 'string', description: 'Reemplaza el brief completo.' }, artista: { type: 'string' }, cancion: { type: 'string' }, plataforma: { type: 'string', enum: ['TikTok', 'Instagram', 'Ambas'] }, fecha_inicio: { type: 'string', description: 'AAAA-MM-DD' }, fecha_termino: { type: 'string', description: 'AAAA-MM-DD' }, solicitado_por: { type: 'string' }, motivo }, ['campana_id', 'motivo']) },
+  { name: 'proponer_quitar_boostcodes', description: 'PROPONE borrar los boostcodes (spark codes) de los influencers de una campaña, en una sola aprobación. Sin influencer_ids borra los de todos los que tengan uno.',
+    inputSchema: S({ campana_id: { type: 'string' }, influencer_ids: { type: 'array', maxItems: 100, items: { type: 'string' }, description: 'Opcional: solo estos influencers.' }, motivo }, ['campana_id', 'motivo']) },
   { name: 'ver_propuestas', description: 'Propuestas pendientes de aprobación y las últimas resueltas.', inputSchema: S({}) },
 ]
 
@@ -228,7 +230,7 @@ export async function ejecutar(db, nombre, a = {}, { agente = 'agente', hoy = ho
 
     case 'ver_campana': {
       const c = await campana(db, a.campana_id)
-      const infs = await filas(db, `SELECT ci.influencer_id, i.nombre, i.tt_usuario, i.tt_seguidores, i.ig_usuario, i.ig_seguidores, ci.estado, ci.costo, ci.piezas, ci.tipo_facturacion, ci.video_link_tt, ci.video_link_ig, ci.estado_pago, ci.notas
+      const infs = await filas(db, `SELECT ci.influencer_id, i.nombre, i.tt_usuario, i.tt_seguidores, i.ig_usuario, i.ig_seguidores, ci.estado, ci.costo, ci.piezas, ci.tipo_facturacion, ci.video_link_tt, ci.video_link_ig, ci.boostcode, ci.estado_pago, ci.notas
         FROM campaign_influencers ci JOIN influencers i ON i.id = ci.influencer_id WHERE ci.campaign_id = $1 ORDER BY i.tt_seguidores DESC NULLS LAST`, [c.id])
       const nLinks = num((await fila(db, `SELECT count(*) AS n FROM campaign_links WHERE campaign_id = $1`, [c.id]))?.n)
       const met = await filas(db, `SELECT plataforma, views, likes, comments, shares, engagement, fetched_at FROM campaign_metrics WHERE campaign_id = $1`, [c.id])
@@ -237,7 +239,7 @@ export async function ejecutar(db, nombre, a = {}, { agente = 'agente', hoy = ho
       const usado = infs.reduce((s, i) => s + calcCosto(i.costo, i.tipo_facturacion), 0)
       return { ...resumenCampana(c), solicitado_por: c.solicitado_por || null, brief: c.brief || null, brief_nota: c.brief ? undefined : 'Esta campaña aún no tiene brief en ROSTER (pestaña Brief).',
         budget_detalle: { utilizable_pct: pct, utilizable, usado_en_influencers: usado, restante: utilizable - usado, texto: `Utilizable ${plata(utilizable, c.moneda)} (${pct}%), usado ${plata(usado, c.moneda)}, quedan ${plata(utilizable - usado, c.moneda)}` },
-        influencers: infs.map(i => ({ ...i, costo: num(i.costo), costo_con_impuestos: calcCosto(i.costo, i.tipo_facturacion) })),
+        influencers: infs.map(i => ({ ...i, boostcode: (i.boostcode || '').trim() || null, costo: num(i.costo), costo_con_impuestos: calcCosto(i.costo, i.tipo_facturacion) })),
         links_cargados: nLinks, views_logradas: num(c.views_logradas), views_min: num(c.views_min), views_max: num(c.views_max),
         metricas: met, avance: avanceDe(c, infs, [], hoy).texto,
         reporte_tokchart: { tiktok: (c.reporte_url_tt || '').trim() || null, instagram: (c.reporte_url_ig || '').trim() || null } }
@@ -476,6 +478,17 @@ export async function ejecutar(db, nombre, a = {}, { agente = 'agente', hoy = ho
       if (!Object.keys(cambios).length) falla('No hay cambios respecto de lo que ya está guardado.')
       if (await pendienteIgual(db, 'editar_campana', c.id, () => true)) falla(`Ya hay una edición pendiente para "${c.nombre}". Que el equipo la apruebe o rechace primero.`)
       return guardarPropuesta(db, { agente, tipo: 'editar_campana', campana_id: c.id, resumen: `Editar ${c.nombre}`, motivo: a.motivo, datos: { cambios, vista } })
+    }
+
+    case 'proponer_quitar_boostcodes': {
+      const c = await campana(db, a.campana_id)
+      const ids = a.influencer_ids?.length ? [...new Set(a.influencer_ids.map(String))] : null
+      const cis = await filas(db, `SELECT ci.influencer_id, ci.boostcode, i.nombre FROM campaign_influencers ci JOIN influencers i ON i.id = ci.influencer_id
+        WHERE ci.campaign_id = $1 AND coalesce(trim(ci.boostcode), '') <> ''${ids ? ' AND ci.influencer_id::text = ANY($2)' : ''} ORDER BY i.nombre`, ids ? [c.id, ids] : [c.id])
+      if (!cis.length) falla(`Nadie ${ids ? 'de esos influencers ' : ''}tiene boostcode en "${c.nombre}".`)
+      if (await pendienteIgual(db, 'quitar_boostcodes', c.id, () => true)) falla(`Ya hay una propuesta pendiente para borrar boostcodes en "${c.nombre}".`)
+      return guardarPropuesta(db, { agente, tipo: 'quitar_boostcodes', campana_id: c.id, resumen: `Borrar ${cis.length} boostcode(s) de ${c.nombre}`, motivo: a.motivo,
+        datos: { influencers: cis.map(x => ({ influencer_id: x.influencer_id, nombre: x.nombre, boostcode: x.boostcode.trim() })), vista: cis.map(x => `${x.nombre} · ${x.boostcode.trim()}`) } })
     }
 
     case 'ver_propuestas': {

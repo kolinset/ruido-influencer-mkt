@@ -270,3 +270,20 @@ describe('quitar influencers y editar campaña', () => {
     expect((await llamar('proponer_editar_campana', { campana_id: C_IMKT, fecha_termino: '2026-10-01', motivo: 'x' })).isError).toBe(true)
   })
 })
+
+describe('borrar boostcodes', () => {
+  it('borra todos en una sola aprobación y los muestra en ver_campana', async () => {
+    await db.query(`UPDATE campaign_influencers SET boostcode = 'ABC123' WHERE campaign_id = $1 AND influencer_id = 1`, [C_IMKT])
+    await db.query(`UPDATE campaign_influencers SET boostcode = ' XYZ ' WHERE campaign_id = $1 AND influencer_id = 2`, [C_IMKT])
+    const v = await ok('ver_campana', { campana_id: C_IMKT })
+    expect(v.influencers.map(i => i.boostcode).filter(Boolean).sort()).toEqual(['ABC123', 'XYZ'])
+    const r = await ok('proponer_quitar_boostcodes', { campana_id: C_IMKT, motivo: 'No corresponden' })
+    expect((await llamar('proponer_quitar_boostcodes', { campana_id: C_IMKT, motivo: 'x' })).isError).toBe(true)
+    await aprobar(r.propuesta_id)
+    const quedan = (await db.query(`SELECT boostcode FROM campaign_influencers WHERE campaign_id = $1 AND boostcode IS NOT NULL`, [C_IMKT])).rows
+    expect(quedan).toEqual([])
+  })
+  it('sin boostcodes no propone nada', async () => {
+    expect((await llamar('proponer_quitar_boostcodes', { campana_id: C_IMKT, motivo: 'x' })).isError).toBe(true)
+  })
+})
