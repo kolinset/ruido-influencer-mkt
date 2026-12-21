@@ -133,7 +133,7 @@ async function pendienteIgual(db, tipo, campanaId, clave) {
 function avanceDe(c, infs, links, hoy) {
   const tipo = c.tipo || 'Influencer MKT'
   const base = { ...resumenCampana(c) }
-  if (tipo === 'Influencer MKT') {
+  if (tipo === 'Influencer MKT' || tipo === 'Influencer Marketing') {
     const conVideo = i => (i.video_link_tt || i.video_link_ig) || i.estado === 'Publicado'
     const faltan = infs.filter(i => !conVideo(i))
     return { ...base, influencers: infs.length, publicados: infs.length - faltan.length, faltan_por_publicar: faltan.map(i => `${i.nombre} (${i.estado})`),

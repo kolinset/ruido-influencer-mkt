@@ -24,6 +24,8 @@ function useIsMobile() {
 
 // categorias loaded dynamically from DB
 const TIPOS_CAMPANA = ['Estándar', 'Nano Blast', 'Clipping', 'Playlisting']
+// Servicios que trabajan con la misma lista de influencers: cambiar entre ellos no borra la lista
+const TIPOS_CON_INFLUENCERS = ['Influencer MKT', 'Influencer Marketing']
 
 const TIPO_COLORS = {
   Bailes:    { bg: '#EEEDFE', color: '#3C3489' },
@@ -835,7 +837,8 @@ export default function Campanas() {
           solicitado_por = ${editCampForm.solicitado_por || ''}
         WHERE id = ${currentCamp.id}
       `
-      if (tipoCambio) {
+      const mismaLista = TIPOS_CON_INFLUENCERS.includes(currentCamp.tipo || 'Influencer MKT') && TIPOS_CON_INFLUENCERS.includes(editCampForm.tipo || 'Influencer MKT')
+      if (tipoCambio && !mismaLista) {
         await sql`DELETE FROM campaign_influencers WHERE campaign_id = ${currentCamp.id}`
       }
       setEditCampModal(false)
@@ -1044,6 +1047,57 @@ export default function Campanas() {
       `
       if (data.length > 0) setUltimoPrecioCI(data[0])
     } catch (e) { console.error(e) }
+  }
+
+  // Pone de una vez el último precio de cada influencer (de otra campaña en la misma moneda)
+  // a todos los que en esta campaña todavía no tienen precio. Los que ya tienen precio no se tocan.
+  const [poniendoPrecios, setPoniendoPrecios] = useState(false)
+  async function ponerUltimosPrecios() {
+    const infs = currentCamp?.influencers || []
+    const sinPrecio = infs.filter(i => !(Number(i.costo) > 0))
+    if (!sinPrecio.length) return alert('Todos los influencers de esta campaña ya tienen precio.')
+    setPoniendoPrecios(true)
+    try {
+      const ids = sinPrecio.map(i => String(i.influencer_id))
+      const ultimos = await sql`
+        SELECT DISTINCT ON (ci.influencer_id) ci.influencer_id::text AS influencer_id, ci.costo, ci.tipo_facturacion
+        FROM campaign_influencers ci
+        JOIN campaigns c ON c.id = ci.campaign_id
+        WHERE ci.influencer_id::text = ANY(${ids}::text[])
+          AND ci.campaign_id != ${currentCamp.id}
+          AND ci.costo > 0
+          AND c.moneda = ${currentCamp.moneda}
+        ORDER BY ci.influencer_id, c.created_at DESC
+      `
+      const porInf = Object.fromEntries(ultimos.map(u => [u.influencer_id, u]))
+      const aplicar = sinPrecio.filter(i => porInf[String(i.influencer_id)])
+      const sinHistorial = sinPrecio.filter(i => !porInf[String(i.influencer_id)])
+      const conPrecio = infs.length - sinPrecio.length
+      if (!aplicar.length) {
+        alert(`Ninguno de los ${sinPrecio.length} influencers sin precio tiene un precio anterior en ${currentCamp.moneda}.`)
+        return
+      }
+      const detalle = aplicar.map(i => {
+        const u = porInf[String(i.influencer_id)]
+        return `• ${i.nombre}: ${fmtMoney(calcCosto(u.costo, u.tipo_facturacion), currentCamp.moneda)}`
+      }).join('\n')
+      const notas = [
+        conPrecio && `${conPrecio} ya tiene${conPrecio > 1 ? 'n' : ''} precio y no se toca${conPrecio > 1 ? 'n' : ''}.`,
+        sinHistorial.length && `${sinHistorial.length} sin precio anterior: ${sinHistorial.map(i => i.nombre).join(', ')}.`,
+      ].filter(Boolean).join('\n')
+      if (!confirm(`Poner el último precio a ${aplicar.length} influencer${aplicar.length > 1 ? 's' : ''}:\n\n${detalle}${notas ? '\n\n' + notas : ''}`)) return
+      await sql`
+        UPDATE campaign_influencers ci SET costo = t.costo, tipo_facturacion = t.tf
+        FROM unnest(${aplicar.map(i => String(i.ci_id))}::text[], ${aplicar.map(i => Number(porInf[String(i.influencer_id)].costo))}::numeric[], ${aplicar.map(i => porInf[String(i.influencer_id)].tipo_facturacion || 'sin_recargo')}::text[]) AS t(id, costo, tf)
+        WHERE ci.id::text = t.id AND ci.campaign_id = ${currentCamp.id} AND COALESCE(ci.costo, 0) = 0
+      `
+      await fetchCamps()
+    } catch (e) {
+      console.error(e)
+      alert('No se pudieron poner los precios: ' + e.message)
+    } finally {
+      setPoniendoPrecios(false)
+    }
   }
 
   const [convirtiendo, setConvirtiendo] = useState(false)
@@ -1364,6 +1418,10 @@ export default function Campanas() {
                       </button>
                     )
                   })}
+                {!isReadOnly && !isEspecial && campTab === 'influencers' && currentCamp.influencers?.length > 0 && (
+                  <button className="btn-ghost" onClick={ponerUltimosPrecios} disabled={poniendoPrecios} title="Pone el último precio de cada influencer a los que todavía no tienen precio en esta campaña"
+                    style={{ fontSize: 11.5, padding: '5px 10px' }}>{poniendoPrecios ? 'Buscando…' : '$ Últimos precios'}</button>
+                )}
                 {!isReadOnly && !isEspecial && campTab === 'influencers' && (
                   <button className="btn-red" onClick={openAddInfModal} style={{ fontSize: 11.5, padding: '5px 10px' }}>+ Influs</button>
                 )}
